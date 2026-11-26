@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PMU SCRAPER PLAT</title>
+<style>
+:root{--bg:#080c10;--sur:#0e1419;--bor:#1e2d3d;--acc:#ffb300;--grn:#00e87a;--red:#ff4455;--txt:#c8d8e8;--mut:#607080;}
+*{box-sizing:border-box;margin:0;padding:0;}
+body{background:var(--bg);color:var(--txt);font-family:sans-serif;}
+.wrap{max-width:720px;margin:0 auto;padding:1rem;}
+h1{text-align:center;letter-spacing:4px;color:#fff;margin:0.5rem 0 1rem;}
+h1 span{color:var(--acc);}
+.section{background:var(--sur);border:1px solid var(--bor);border-radius:6px;padding:1rem;margin-bottom:1rem;}
+label{font-size:0.7rem;color:var(--mut);display:block;margin-bottom:0.3rem;}
+input{background:var(--bg);border:1px solid var(--bor);border-radius:4px;color:var(--txt);padding:0.5rem;width:100%;}
+.row{display:flex;gap:0.6rem;align-items:flex-end;flex-wrap:wrap;}
+.row>div{flex:1;min-width:120px;}
+.btn{background:var(--acc);color:#1a1000;border:none;border-radius:4px;font-weight:700;padding:0.65rem 1rem;cursor:pointer;}
+.btn:disabled{opacity:0.4;}
+#progress{font-family:monospace;font-size:0.65rem;white-space:pre-wrap;max-height:260px;overflow-y:auto;background:var(--bg);border:1px solid var(--bor);border-radius:4px;padding:0.6rem;margin-top:0.7rem;display:none;}
+#stats{margin-top:0.8rem;font-size:0.75rem;}
+#stats strong{color:var(--grn);}
+#dl{display:none;margin-top:0.8rem;}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>PMU SCRAPER <span>PLAT</span></h1>
+<div class="section">
+  <div class="row">
+    <div><label>Du</label><input type="date" id="dateStart"></div>
+    <div><label>Au</label><input type="date" id="dateEnd"></div>
+  </div>
+  <div class="row" style="margin-top:0.6rem">
+    <div><label>Poids de référence (kg)</label><input type="number" id="poidsRef" value="57" step="0.5"></div>
+    <div><label>Secondes par kg sur 1600 m</label><input type="number" id="secParKg" value="0.2" step="0.01"></div>
+    <button class="btn" id="fetchBtn" onclick="startScrape()">▶ RÉCUPÉRER</button>
+  </div>
+  <div id="progress"></div>
+  <div id="stats"></div>
+  <button class="btn" id="dl" onclick="downloadResult()">⬇️ TÉLÉCHARGER LA BASE PLAT</button>
+</div>
+</div>
+<script>
+document.getElementById('dateStart').valueAsDate = new Date();
+document.getElementById('dateEnd').valueAsDate = new Date();
+
+async function fetchJson(path){
+  const res = await fetch('/api/pmu-proxy?path=' + encodeURIComponent(path));
+  if(!res.ok) throw new Error('HTTP ' + res.status);
+  return await res.json();
+}
+function log(m){ const el=document.getElementById('progress'); el.style.display='block'; el.textContent+=m+'\n'; el.scrollTop=el.scrollHeight; }
+function sleep(ms){ return new Promise(r=>setTimeout(r,ms)); }
+function titleCase(s){ return s.toLowerCase().replace(/(^|[\s\-'])(\S)/g,(m,a,c)=>a+c.toUpperCase()); }
+
+function resolveHippo(raw){
+  if(!raw) return '?';
+  if(/longchamp/i.test(raw)) return 'ParisLongchamp';
+  if(/saint.*cloud|st.*cloud/i.test(raw)) return 'Saint Cloud';
+  if(/deauville/i.test(raw)) return 'Deauville';
+  if(/chantilly/i.test(raw)) return 'Chantilly';
+  if(/lyon.*parilly/i.test(raw)) return 'Lyon Parilly';
+  if(/cagnes/i.test(raw)) return 'Cagnes Sur Mer';
+  if(/salon/i.test(raw)) return 'Salon De Provence';
+  if(/marseille.*borel|^borely/i.test(raw)) return 'Marseille Borely';
+  if(/pornichet|baule/i.test(raw)) return 'Pornichet La Baule';
+  if(/bordeaux|bouscat/i.test(raw)) return 'Bordeaux Le Bouscat';
+  if(/toulouse/i.test(raw)) return 'Toulouse';
+  return titleCase(raw);
+}
+
+// Terrain : toute la PSF en un seul groupe ; gazon = état exact
+function resolveTerrain(c){
+  const brut = JSON.stringify(c).toUpperCase();
+  const etat = (c.penetrometre && (c.penetrometre.intitule || c.penetrometre.libelle)) || c.etatTerrain || '';
+  if(/PSF|SABLE|FIBR/.test(brut) || /STANDARD|RAPIDE|LENT/i.test(etat)) return 'PSF';
+  return etat ? etat.toUpperCase().trim() : 'INCONNU';
+}
+
+// Temps en secondes (millisecondes ou centièmes selon la valeur)
+function toSeconds(v){
+  if(v == null || isNaN(v) || v <= 0) return null;
+  return v >= 30000 ? v/1000 : v/100;
+}
+function fmtTemps(s){
+  if(s == null) return '-';
+  const m = Math.floor(s/60); const r = (s - m*60).toFixed(2);
+  return m + "'" + (r < 10 ? '0' : '') + r + '"';
+}
+// Poids en kg (l'API donne souvent des hectogrammes, ex. 570 = 57 kg)
+function toKg(v){
+  if(v == null || isNaN(v) || v <= 0) return null;
+  return v > 200 ? v/10 : v;
+}
+
+let base = {};
+let fileLabel = '';
+
+async function scrapeOneDay(pmuDate, dateFR, poidsRef, secParKg){
+  const prog = await fetchJson('/rest/client/7/programme/' + pmuDate);
+  const reunions = (prog.programme && prog.programme.reunions) || [];
+  let ajout = 0, sansTemps = 0, nbPlat = 0, diag = false;
+  for(const reu of reunions){
+    const hippoRaw = reu.hippodrome ? reu.hippodrome.libelleCourt : '?';
+    for(const c of (reu.courses || [])){
+      if(c.discipline !== 'PLAT') continue;
+      nbPlat++;
+      try {
+        const parts = (await fetchJson('/rest/client/7/programme/' + pmuDate + '/R' + reu.numOfficiel + '/C' + c.numOrdre + '/participants')).participants || [];
+        const gagnant = parts.find(p => p.ordreArrivee === 1);
+        if(!diag){
+          diag = true;
+          log('  🔍 Diagnostic R' + reu.numOfficiel + 'C' + c.numOrdre + ' ' + hippoRaw + ' : dureeCourse=' + c.dureeCourse + ' penetrometre=' + JSON.stringify(c.penetrometre) + (gagnant ? ' · gagnant tempsObtenu=' + gagnant.tempsObtenu + ' handicapPoids=' + gagnant.handicapPoids + ' poidsConditionMonte=' + gagnant.poidsConditionMonte : ' · pas de gagnant'));
+        }
+        if(!gagnant){ sansTemps++; continue; }
+        const t = toSeconds(c.dureeCourse) || toSeconds(gagnant.tempsObtenu);
+        if(t == null){ sansTemps++; continue; }
+        const poids = toKg(gagnant.handicapPoids) || toKg(gagnant.poidsConditionMonte);
+        const dist = c.distance;
+        // Correction poids : plus lourd que la référence = temps corrigé plus rapide
+        const corr = poids != null ? secParKg * (dist/1600) * (poids - poidsRef) : 0;
+        const tCorr = Math.round((t - corr)*100)/100;
+        const hippo = resolveHippo(hippoRaw);
+        const terrain = resolveTerrain(c);
+        const key = [hippo, dist, terrain].join('|');
+        if(!base[key]) base[key] = { hippo, dist, terrain, courses: [], moyenne: null };
+        const cheval = titleCase(gagnant.nom || '?');
+        if(!base[key].courses.some(x => x.date === dateFR && x.cheval === cheval)){
+          base[key].courses.push({ date: dateFR, cheval, poids, temps: Math.round(t*100)/100, tempsCorrige: tCorr });
+          ajout++;
+        }
+        await sleep(120);
+      } catch(e){ log('⚠️ R' + reu.numOfficiel + 'C' + c.numOrdre + ' : ' + e.message); }
+    }
+  }
+  return { ajout, sansTemps, nbPlat };
+}
+
+function calculerMoyennes(){
+  Object.values(base).forEach(g => {
+    const ts = g.courses.map(x => x.tempsCorrige).filter(x => x != null);
+    g.moyenne = ts.length ? Math.round(ts.reduce((a,b)=>a+b,0)/ts.length*100)/100 : null;
+    g.moyenneTexte = fmtTemps(g.moyenne);
+    g.nbCourses = ts.length;
+  });
+}
+
+function daysBetween(a, b){
+  const out = []; let cur = new Date(a + 'T00:00:00Z'); const end = new Date(b + 'T00:00:00Z');
+  while(cur <= end){ out.push(cur.toISOString().slice(0,10)); cur.setUTCDate(cur.getUTCDate()+1); }
+  return out;
+}
+
+async function startScrape(){
+  const s = document.getElementById('dateStart').value, e = document.getElementById('dateEnd').value;
+  if(!s || !e || s > e){ alert('Vérifie les dates.'); return; }
+  const poidsRef = parseFloat(document.getElementById('poidsRef').value) || 57;
+  const secParKg = parseFloat(document.getElementById('secParKg').value) || 0.2;
+  const days = daysBetween(s, e);
+  fileLabel = s === e ? s : s + '_a_' + e;
+  let wakeLock = null;
+  try { if('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch(x){}
+  document.getElementById('fetchBtn').disabled = true;
+  document.getElementById('progress').textContent = '';
+  document.getElementById('dl').style.display = 'none';
+  base = {};
+  log('Récupération de ' + days.length + ' jour(s) · référence ' + poidsRef + ' kg · ' + secParKg + ' s/kg sur 1600 m');
+  let total = 0;
+  for(let i = 0; i < days.length; i++){
+    const [y,m,d] = days[i].split('-');
+    try {
+      const r = await scrapeOneDay(d+m+y, d+'/'+m+'/'+y, poidsRef, secParKg);
+      total += r.ajout;
+      log('✓ ' + d+'/'+m+'/'+y + ' — ' + r.nbPlat + ' courses plat, ' + r.ajout + ' temps ajoutés' + (r.sansTemps ? ' (' + r.sansTemps + ' sans temps)' : ''));
+    } catch(x){ log('❌ ' + d+'/'+m+'/'+y + ' : ' + x.message); }
+    if((i+1) % 30 === 0 && i < days.length-1){ calculerMoyennes(); downloadResult(true); }
+  }
+  if(wakeLock){ try { await wakeLock.release(); } catch(x){} }
+  calculerMoyennes();
+  log('— Terminé —');
+  document.getElementById('stats').innerHTML = 'Parcours <strong>' + Object.keys(base).length + '</strong> · Temps récoltés <strong>' + total + '</strong>';
+  if(total > 0) document.getElementById('dl').style.display = 'block';
+  document.getElementById('fetchBtn').disabled = false;
+}
+
+function downloadResult(partiel){
+  const blob = new Blob([JSON.stringify({ plat: base }, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'base-plat-pmu-' + fileLabel + (partiel ? '-partiel' : '') + '.json';
+  a.click();
+}
+</script>
+</body>
+</html>
