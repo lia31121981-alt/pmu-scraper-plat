@@ -112,7 +112,7 @@ async function scrapeOneDay(pmuDate, dateFR, poidsRef, secParKg){
         const gagnant = parts.find(p => p.ordreArrivee === 1);
         if(!diag){
           diag = true;
-          log('  🔍 Diagnostic R' + reu.numOfficiel + 'C' + c.numOrdre + ' ' + hippoRaw + ' : dureeCourse=' + c.dureeCourse + ' penetrometre=' + JSON.stringify(c.penetrometre) + (gagnant ? ' · gagnant tempsObtenu=' + gagnant.tempsObtenu + ' handicapPoids=' + gagnant.handicapPoids + ' poidsConditionMonte=' + gagnant.poidsConditionMonte : ' · pas de gagnant'));
+          log('  🔍 Diagnostic R' + reu.numOfficiel + 'C' + c.numOrdre + ' ' + hippoRaw + ' : dureeCourse=' + c.dureeCourse + ' penetrometre=' + JSON.stringify(c.penetrometre) + (gagnant ? ' · gagnant tempsObtenu=' + gagnant.tempsObtenu + ' handicapPoids=' + gagnant.handicapPoids + ' poidsConditionMonte=' + gagnant.poidsConditionMonte + ' age=' + gagnant.age : ' · pas de gagnant'));
         }
         if(!gagnant){ sansTemps++; continue; }
         const t = toSeconds(c.dureeCourse) || toSeconds(gagnant.tempsObtenu);
@@ -124,11 +124,13 @@ async function scrapeOneDay(pmuDate, dateFR, poidsRef, secParKg){
         const tCorr = Math.round((t - corr)*100)/100;
         const hippo = resolveHippo(hippoRaw);
         const terrain = resolveTerrain(c);
-        const key = [hippo, dist, terrain].join('|');
-        if(!base[key]) base[key] = { hippo, dist, terrain, courses: [], moyenne: null };
+        const age = gagnant.age || null;
+        const classeAge = age == null ? '?' : (age >= 4 ? '4+' : String(age));
+        const key = [hippo, dist, terrain, classeAge].join('|');
+        if(!base[key]) base[key] = { hippo, dist, terrain, age: classeAge, courses: [], moyenne: null };
         const cheval = titleCase(gagnant.nom || '?');
         if(!base[key].courses.some(x => x.date === dateFR && x.cheval === cheval)){
-          base[key].courses.push({ date: dateFR, cheval, poids, temps: Math.round(t*100)/100, tempsCorrige: tCorr });
+          base[key].courses.push({ date: dateFR, cheval, age, poids, temps: Math.round(t*100)/100, tempsCorrige: tCorr });
           ajout++;
         }
         await sleep(120);
