@@ -186,7 +186,7 @@ async function startScrape(){
 }
 
 function downloadResult(partiel){
-  const blob = new Blob([JSON.stringifyfiltrerBase({ plat: base }) null, 2)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify(filtrerBase({ plat: base }), null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = 'base-plat-pmu-' + fileLabel + (partiel ? '-partiel' : '') + '.json';
