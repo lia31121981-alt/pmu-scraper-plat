@@ -186,11 +186,43 @@ async function startScrape(){
 }
 
 function downloadResult(partiel){
-  const blob = new Blob([JSON.stringify({ plat: base }, null, 2)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringifyfiltrerBase({ plat: base }) null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = 'base-plat-pmu-' + fileLabel + (partiel ? '-partiel' : '') + '.json';
   a.click();
+}
+function filtrerBase(base) {
+  const plat = base.plat;
+  const vitesses = {};
+  for (const k in plat) {
+    const p = plat[k];
+    p.courses.forEach(c => {
+      (vitesses[p.hippo] ??= []).push(p.dist / c.temps);
+    });
+  }
+  const mediane = a => {
+    const s = [...a].sort((x, y) => x - y), m = s.length >> 1;
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  };
+  for (const k in plat) {
+    const p = plat[k];
+    const med = mediane(vitesses[p.hippo]);
+    p.courses.forEach(c => {
+      const ecart = Math.abs(p.dist / c.temps - med) / med;
+      c.aberrant = ecart > 0.04 || (c.poids != null && (c.poids < 50 || c.poids > 62));
+    });
+    const ok = p.courses.filter(c => !c.aberrant);
+    if (ok.length) {
+      p.moyenne = +(ok.reduce((s, c) => s + c.tempsCorrige, 0) / ok.length).toFixed(2);
+      const min = Math.floor(p.moyenne / 60);
+      const sec = (p.moyenne - min * 60).toFixed(2).padStart(5, "0");
+      p.moyenneTexte = `${min}'${sec}"`;
+    }
+    p.nbCourses = ok.length;
+    p.fiable = ok.length >= 3;
+  }
+  return base;
 }
 </script>
 </body>
