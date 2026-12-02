@@ -147,6 +147,7 @@ function groupeTerrain(t){
   if(/LEGER|BON|GOOD|FIRM/.test(s)) return 'BON';
   return s;
 }
+function trancheAlloc(a){ if(!a) return '?'; return a < 20000 ? 'P' : (a < 40000 ? 'M' : 'G'); }
 function surfaceDe(t){ return t === 'PSF' ? 'PSF' : 'GAZON'; }
 function classeAge(a){ return a == null ? '?' : (a >= 4 ? '4+' : String(a)); }
 function fmtEcart(x){ return x == null ? '-' : (x > 0 ? '+' : '') + x.toFixed(2); }
@@ -173,9 +174,10 @@ function fusionner(cible, source){
     const p = plat[k];
     if(!p || !Array.isArray(p.courses)) continue;
     const age = p.age || k.split('|')[3] || '?';
+    const alloc = p.alloc || k.split('|')[4] || '?';
     const terrain = groupeTerrain(p.terrain);
-    const key = [p.hippo, p.dist, terrain, age].join('|');
-    if(!cible[key]) cible[key] = { hippo: p.hippo, dist: p.dist, terrain, age, courses: [] };
+    const key = [p.hippo, p.dist, terrain, age, alloc].join('|');
+    if(!cible[key]) cible[key] = { hippo: p.hippo, dist: p.dist, terrain, age, alloc, courses: [] };
     for(const c of p.courses){
       if(!cible[key].courses.some(x => x.date === c.date && x.cheval === c.cheval)) cible[key].courses.push(c);
     }
@@ -190,12 +192,16 @@ function filtrer(plat){
   for(const k in plat){
     const p = plat[k];
     const med = mediane(vitesses[p.hippo]);
+    // Médiane du parcours : écarte les courses trop lentes (train de sénateur) ou trop rapides
+    const medP = p.courses.length >= 3 ? mediane(p.courses.map(c => c.tempsCorrige)) : null;
     p.courses.forEach(c => {
       const ecart = Math.abs(p.dist / c.temps - med) / med;
-      c.aberrant = ecart > 0.04 || (c.poids != null && (c.poids < 50 || c.poids > 62));
+      const ecartP = medP ? Math.abs(c.tempsCorrige - medP) / medP : 0;
+      c.aberrant = ecart > 0.04 || ecartP > 0.03 || (c.poids != null && (c.poids < 50 || c.poids > 62));
     });
     const ok = p.courses.filter(c => !c.aberrant);
-    p.moyenne = ok.length ? +(ok.reduce((s,c)=>s+c.tempsCorrige,0)/ok.length).toFixed(2) : null;
+    // Référence = médiane (moins sensible aux courses lentes que la moyenne)
+    p.moyenne = ok.length ? +mediane(ok.map(c => c.tempsCorrige)).toFixed(2) : null;
     p.nbCourses = ok.length;
     p.fiable = ok.length >= 3;
   }
@@ -428,12 +434,17 @@ async function analyser(btn, r, c){
         // Âge du cheval le jour de cette course
         const ageAlors = p.age != null ? p.age - (annee - new Date(cc.date).getFullYear()) : null;
         ligne.age = ageAlors;
-        const key = [ligne.hippo, cc.distance, terrain, classeAge(ageAlors)].join('|');
-        const ref = BASE[key];
+        const tranche = trancheAlloc(cc.allocation || (prog && (prog.montantPrix || prog.montantTotalOffert)));
+        ligne.tranche = tranche;
+        const key4 = [ligne.hippo, cc.distance, terrain, classeAge(ageAlors)].join('|');
+        const key = key4 + '|' + tranche;
+        // Ancienne base sans allocations : on retombe sur la référence toutes tranches
+        const ref = BASE[key] || BASE[key4 + '|?'];
         if(!ref || ref.moyenne == null){ ligne.ko = 'parcours absent de la base (' + key + ')'; continue; }
         const mini = /LOURD|COLLANT/.test(sansAccent(terrain).toUpperCase()) ? 5 : 3;
         if(P.fiables && ref.nbCourses < mini){ ligne.ko = 'référence peu fiable (' + ref.nbCourses + ' course' + (ref.nbCourses > 1 ? 's' : '') + ')'; continue; }
         ligne.ref = ref.moyenne;
+        ligne.refN = ref.nbCourses;
         ligne.ecart1000 = (tCorr - ref.moyenne) / cc.distance * 1000;
         // Pondération : surface, parcours identique, fraîcheur
         let w = 1;
@@ -469,7 +480,9 @@ async function analyser(btn, r, c){
   afficherResultats(lignes);
 }
 
+let DERNIER = [];
 function afficherResultats(lignes){
+  DERNIER = lignes;
   let rang = 0;
   let html = '<table><tr><th>#</th><th>N°</th><th>Cheval</th><th>Poids</th><th>Score</th><th>Meill.</th><th>Moy.</th><th>Courses</th></tr>';
   lignes.forEach((l, i) => {
@@ -479,7 +492,7 @@ function afficherResultats(lignes){
       + '<td class="' + cls(l.score) + '"><b>' + fmtEcart(l.score) + '</b></td><td class="' + cls(l.best) + '">' + fmtEcart(l.best) + '</td><td class="' + cls(l.moy) + '">' + fmtEcart(l.moy) + '</td><td>' + l.nbOk + '/' + l.nbTot + '</td></tr>';
     html += '<tr class="det" id="d' + i + '"><td colspan="8">' + (l.det.length ? l.det.map(d =>
       d.ecart1000 != null
-        ? '<div>' + d.date + ' · ' + d.hippo + ' ' + d.dist + 'm ' + d.terrain + ' · ' + d.age + ' ans · ' + d.place + 'e · ' + (d.viaRK ? 'temps PMU ' + fmtTemps(d.t) : (d.estime ? '~' : '') + d.L.toFixed(2) + ' L' + (d.estime ? ' (' + d.estime + ' écart' + (d.estime > 1 ? 's' : '') + ' estimé' + (d.estime > 1 ? 's' : '') + ')' : '')) + ' · ' + (d.poids ?? '?') + ' kg → corrigé ' + fmtTemps(d.tCorr) + ' / réf ' + fmtTemps(d.ref) + ' = <b class="' + cls(d.ecart1000) + '">' + fmtEcart(d.ecart1000) + ' s/1000m</b>' + (d.w != null && d.w !== 1 ? ' · poids ×' + d.w.toFixed(2) : '') + '</div>'
+        ? '<div>' + d.date + ' · ' + d.hippo + ' ' + d.dist + 'm ' + d.terrain + ' · ' + d.age + ' ans · ' + ({P:'petite', M:'moyenne', G:'grosse'}[d.tranche] || '?') + ' alloc. · ' + d.place + 'e · ' + (d.viaRK ? 'temps PMU ' + fmtTemps(d.t) : (d.estime ? '~' : '') + d.L.toFixed(2) + ' L' + (d.estime ? ' (' + d.estime + ' écart' + (d.estime > 1 ? 's' : '') + ' estimé' + (d.estime > 1 ? 's' : '') + ')' : '')) + ' · ' + (d.poids ?? '?') + ' kg → corrigé ' + fmtTemps(d.tCorr) + ' / réf ' + fmtTemps(d.ref) + ' (' + d.refN + ' c.) = <b class="' + cls(d.ecart1000) + '">' + fmtEcart(d.ecart1000) + ' s/1000m</b>' + (d.w != null && d.w !== 1 ? ' · poids ×' + d.w.toFixed(2) : '') + '</div>'
         : '<div class="ko">' + d.date + ' · ' + d.hippo + ' ' + (d.dist||'') + 'm · ✗ ' + d.ko + '</div>'
     ).join('') : '<div class="ko">Aucune course passée en plat.</div>') + '</td></tr>';
   });
@@ -487,7 +500,9 @@ function afficherResultats(lignes){
   document.getElementById('res').innerHTML = html;
 }
 function copierDiag(){
-  const t = document.getElementById('log').textContent + '\n\n' + document.getElementById('diag').textContent;
+  let rg = 0;
+  const cl = 'CLASSEMENT (' + document.getElementById('mode').value + ')\n' + DERNIER.map(l => (l.score != null ? ++rg : '-') + '. n°' + l.num + ' ' + l.nom + ' : score ' + fmtEcart(l.score) + ' · meill. ' + fmtEcart(l.best) + ' · moy. ' + fmtEcart(l.moy)).join('\n');
+  const t = cl + '\n\n' + document.getElementById('log').textContent + '\n\n' + document.getElementById('diag').textContent;
   const fin = () => alert('Diagnostic copié, colle-le dans le chat.');
   if(navigator.clipboard) navigator.clipboard.writeText(t).then(fin, () => prompt('Copie ce texte :', t));
   else prompt('Copie ce texte :', t);
