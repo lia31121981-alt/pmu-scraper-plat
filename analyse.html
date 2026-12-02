@@ -197,7 +197,7 @@ function filtrer(plat){
     p.courses.forEach(c => {
       const ecart = Math.abs(p.dist / c.temps - med) / med;
       const ecartP = medP ? Math.abs(c.tempsCorrige - medP) / medP : 0;
-      c.aberrant = ecart > 0.04 || ecartP > 0.03 || (c.poids != null && (c.poids < 50 || c.poids > 62));
+      c.aberrant = ecart > 0.08 || ecartP > 0.03 || (c.poids != null && (c.poids < 50 || c.poids > 62));
     });
     const ok = p.courses.filter(c => !c.aberrant);
     // Référence = médiane (moins sensible aux courses lentes que la moyenne)
