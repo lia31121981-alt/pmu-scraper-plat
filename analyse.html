@@ -66,7 +66,8 @@ details pre{white-space:pre-wrap;word-break:break-all;max-height:300px;overflow:
     <div><label>Dernières courses étudiées</label><input type="number" id="nbDernieres" value="5" min="1" max="20"></div>
     <div><label>Classer par</label><select id="mode"><option value="meilleur">Meilleure course</option><option value="moyenne">Moyenne</option></select></div>
   </div>
-  <label class="chk"><input type="checkbox" id="fiablesSeul" checked> Seulement les références fiables (3 courses ou plus)</label>
+  <label class="chk"><input type="checkbox" id="fiablesSeul" checked> Seulement les références fiables (3 courses ou plus, 5 en terrain lourd/collant)</label>
+  <label class="chk"><input type="checkbox" id="ponderer" checked> Pondérer : même surface ×2, même parcours ×3, courses récentes favorisées</label>
 </div>
 
 <div class="section">
@@ -135,6 +136,18 @@ function fmtTemps(s){
   const m = Math.floor(s/60); const r = (s - m*60).toFixed(2);
   return m + "'" + (r < 10 ? '0' : '') + r + '"';
 }
+// PSF = un groupe ; gazon = BON (léger → bon souple), SOUPLE (souple, très souple), LOURD (collant, lourd, très lourd)
+function groupeTerrain(t){
+  const s = sansAccent(t).toUpperCase();
+  if(!s || s === 'INCONNU') return 'INCONNU';
+  if(s === 'PSF' || /PSF|SABLE|FIBR|STANDARD|RAPIDE|LENT/.test(s)) return 'PSF';
+  if(/LOURD|COLLANT|HEAVY/.test(s)) return 'LOURD';
+  if(/BON.*SOUPLE|GOOD TO SOFT/.test(s)) return 'BON';
+  if(/SOUPLE|SOFT|YIELD/.test(s)) return 'SOUPLE';
+  if(/LEGER|BON|GOOD|FIRM/.test(s)) return 'BON';
+  return s;
+}
+function surfaceDe(t){ return t === 'PSF' ? 'PSF' : 'GAZON'; }
 function classeAge(a){ return a == null ? '?' : (a >= 4 ? '4+' : String(a)); }
 function fmtEcart(x){ return x == null ? '-' : (x > 0 ? '+' : '') + x.toFixed(2); }
 
@@ -160,8 +173,9 @@ function fusionner(cible, source){
     const p = plat[k];
     if(!p || !Array.isArray(p.courses)) continue;
     const age = p.age || k.split('|')[3] || '?';
-    const key = [p.hippo, p.dist, p.terrain, age].join('|');
-    if(!cible[key]) cible[key] = { hippo: p.hippo, dist: p.dist, terrain: p.terrain, age, courses: [] };
+    const terrain = groupeTerrain(p.terrain);
+    const key = [p.hippo, p.dist, terrain, age].join('|');
+    if(!cible[key]) cible[key] = { hippo: p.hippo, dist: p.dist, terrain, age, courses: [] };
     for(const c of p.courses){
       if(!cible[key].courses.some(x => x.date === c.date && x.cheval === c.cheval)) cible[key].courses.push(c);
     }
@@ -214,7 +228,7 @@ async function effacerBase(){
   if(!confirm('Effacer la base enregistrée sur ce téléphone ?')) return;
   BASE = {}; await idbSet('base', {}); afficherBase();
 }
-(async () => { const b = await idbGet('base'); if(b){ BASE = b; afficherBase(); } })();
+(async () => { const b = await idbGet('base'); if(b){ const n = {}; fusionner(n, { plat: b }); filtrer(n); BASE = n; afficherBase(); } })();
 
 /* ---------- Programme du jour ---------- */
 function dateInput(){ const [y,m,d] = document.getElementById('date').value.split('-'); return { pmu: d+m+y, annee: +y }; }
@@ -322,6 +336,7 @@ async function analyser(btn, r, c){
     secParL: parseFloat(document.getElementById('secParL').value) || 0.17,
     nb: parseInt(document.getElementById('nbDernieres').value) || 5,
     fiables: document.getElementById('fiablesSeul').checked,
+    ponderer: document.getElementById('ponderer').checked,
     mode: document.getElementById('mode').value
   };
   document.getElementById('resSec').style.display = 'block';
@@ -340,6 +355,15 @@ async function analyser(btn, r, c){
   const perfs = await getPerformances(pmu, r, c);
   log(perfs.length ? 'Performances reçues pour ' + perfs.length + ' chevaux' : '❌ Aucune performance reçue du PMU');
 
+  // Parcours du jour (pour la pondération par surface)
+  let jour = null;
+  try {
+    const reu = (await getProgramme(pmu)).find(x => x.numOfficiel === r);
+    const cj = reu && (reu.courses || []).find(x => x.numOrdre === c);
+    if(cj) jour = { hippo: resolveHippo(reu.hippodrome && reu.hippodrome.libelleCourt), dist: cj.distance, surface: surfaceDe(resolveTerrain(cj)) };
+  } catch(e){}
+  log(jour ? 'Course du jour : ' + jour.hippo + ' ' + jour.dist + 'm · ' + jour.surface : '⚠️ Surface du jour inconnue, pas de pondération par surface');
+
   const lignes = [];
   for(const p of partants){
     const nom = titleCase(p.nom || '?');
@@ -349,9 +373,10 @@ async function analyser(btn, r, c){
       .sort((a,b) => (b.date||0) - (a.date||0))
       .slice(0, P.nb);
     const det = [];
-    for(const cc of histo){
+    for(const [rangHisto, cc] of histo.entries()){
       if(!diagFait){ diagFait = true; document.getElementById('diag').textContent = 'Exemple de course passée (' + nom + ') :\n' + JSON.stringify(cc, null, 1).slice(0, 3000); }
       const ligne = { date: cc.date ? new Date(cc.date).toLocaleDateString('fr-FR') : '?', hippo: resolveHippo(typeof cc.hippodrome === 'object' ? (cc.hippodrome && cc.hippodrome.libelleCourt) : cc.hippodrome), dist: cc.distance };
+      ligne.rangHisto = rangHisto;
       det.push(ligne);
       try {
         const lui = (cc.participants || []).find(x => x.itsHim) || null;
@@ -361,7 +386,8 @@ async function analyser(btn, r, c){
         ligne.place = place;
         // Terrain (programme du jour de la course, sinon état indiqué dans la performance)
         const prog = await retrouverCourse(cc.date, typeof cc.hippodrome === 'object' ? (cc.hippodrome && cc.hippodrome.libelleCourt) : cc.hippodrome, cc.distance, cc.nomPrix || cc.libelle);
-        const terrain = prog ? resolveTerrain(prog) : ((cc.penetrometre || cc.etatTerrain) ? resolveTerrain(cc) : null);
+        const terrainBrut = prog ? resolveTerrain(prog) : ((cc.penetrometre || cc.etatTerrain) ? resolveTerrain(cc) : null);
+        const terrain = terrainBrut && terrainBrut !== 'INCONNU' ? groupeTerrain(terrainBrut) : null;
         if(!terrain){ ligne.ko = 'terrain inconnu'; continue; }
         ligne.terrain = terrain;
         const tWin = toSeconds(cc.tempsDuPremier) || (prog && toSeconds(prog.dureeCourse));
@@ -405,14 +431,29 @@ async function analyser(btn, r, c){
         const key = [ligne.hippo, cc.distance, terrain, classeAge(ageAlors)].join('|');
         const ref = BASE[key];
         if(!ref || ref.moyenne == null){ ligne.ko = 'parcours absent de la base (' + key + ')'; continue; }
-        if(P.fiables && !ref.fiable){ ligne.ko = 'référence peu fiable (' + ref.nbCourses + ' course' + (ref.nbCourses > 1 ? 's' : '') + ')'; continue; }
+        const mini = /LOURD|COLLANT/.test(sansAccent(terrain).toUpperCase()) ? 5 : 3;
+        if(P.fiables && ref.nbCourses < mini){ ligne.ko = 'référence peu fiable (' + ref.nbCourses + ' course' + (ref.nbCourses > 1 ? 's' : '') + ')'; continue; }
         ligne.ref = ref.moyenne;
         ligne.ecart1000 = (tCorr - ref.moyenne) / cc.distance * 1000;
+        // Pondération : surface, parcours identique, fraîcheur
+        let w = 1;
+        if(P.ponderer){
+          if(jour && surfaceDe(terrain) === jour.surface){
+            w = (ligne.hippo === jour.hippo && cc.distance === jour.dist) ? 3 : 2;
+          }
+          w *= Math.max(0.3, 1 - 0.15 * ligne.rangHisto);
+        }
+        ligne.w = w;
       } catch(e){ ligne.ko = 'erreur : ' + e.message; }
     }
     const ok = det.filter(x => x.ecart1000 != null);
-    const best = ok.length ? Math.min(...ok.map(x => x.ecart1000)) : null;
-    const moy = ok.length ? ok.reduce((s,x)=>s+x.ecart1000,0)/ok.length : null;
+    // Meilleure course : prise parmi les courses sur la surface du jour s'il y en a
+    const memeSurf = P.ponderer && jour ? ok.filter(x => surfaceDe(x.terrain) === jour.surface) : [];
+    const pool = memeSurf.length ? memeSurf : ok;
+    const best = pool.length ? Math.min(...pool.map(x => x.ecart1000)) : null;
+    // Moyenne pondérée
+    const sw = ok.reduce((s,x)=>s+x.w,0);
+    const moy = ok.length ? ok.reduce((s,x)=>s+x.ecart1000*x.w,0)/sw : null;
     const poidsJour = toKg(p.handicapPoids) || toKg(p.poidsConditionMonte);
     const base = P.mode === 'moyenne' ? moy : best;
     // Projection avec le poids porté aujourd'hui (par 1000 m)
@@ -438,11 +479,11 @@ function afficherResultats(lignes){
       + '<td class="' + cls(l.score) + '"><b>' + fmtEcart(l.score) + '</b></td><td class="' + cls(l.best) + '">' + fmtEcart(l.best) + '</td><td class="' + cls(l.moy) + '">' + fmtEcart(l.moy) + '</td><td>' + l.nbOk + '/' + l.nbTot + '</td></tr>';
     html += '<tr class="det" id="d' + i + '"><td colspan="8">' + (l.det.length ? l.det.map(d =>
       d.ecart1000 != null
-        ? '<div>' + d.date + ' · ' + d.hippo + ' ' + d.dist + 'm ' + d.terrain + ' · ' + d.age + ' ans · ' + d.place + 'e · ' + (d.viaRK ? 'temps PMU ' + fmtTemps(d.t) : (d.estime ? '~' : '') + d.L.toFixed(2) + ' L' + (d.estime ? ' (' + d.estime + ' écart' + (d.estime > 1 ? 's' : '') + ' estimé' + (d.estime > 1 ? 's' : '') + ')' : '')) + ' · ' + (d.poids ?? '?') + ' kg → corrigé ' + fmtTemps(d.tCorr) + ' / réf ' + fmtTemps(d.ref) + ' = <b class="' + cls(d.ecart1000) + '">' + fmtEcart(d.ecart1000) + ' s/1000m</b></div>'
+        ? '<div>' + d.date + ' · ' + d.hippo + ' ' + d.dist + 'm ' + d.terrain + ' · ' + d.age + ' ans · ' + d.place + 'e · ' + (d.viaRK ? 'temps PMU ' + fmtTemps(d.t) : (d.estime ? '~' : '') + d.L.toFixed(2) + ' L' + (d.estime ? ' (' + d.estime + ' écart' + (d.estime > 1 ? 's' : '') + ' estimé' + (d.estime > 1 ? 's' : '') + ')' : '')) + ' · ' + (d.poids ?? '?') + ' kg → corrigé ' + fmtTemps(d.tCorr) + ' / réf ' + fmtTemps(d.ref) + ' = <b class="' + cls(d.ecart1000) + '">' + fmtEcart(d.ecart1000) + ' s/1000m</b>' + (d.w != null && d.w !== 1 ? ' · poids ×' + d.w.toFixed(2) : '') + '</div>'
         : '<div class="ko">' + d.date + ' · ' + d.hippo + ' ' + (d.dist||'') + 'm · ✗ ' + d.ko + '</div>'
     ).join('') : '<div class="ko">Aucune course passée en plat.</div>') + '</td></tr>';
   });
-  html += '</table><div class="info" style="color:var(--mut)">Score = écart en secondes sur 1000 m par rapport à la référence du parcours, ajusté au poids porté aujourd\'hui. Plus c\'est bas, mieux c\'est. Touche un cheval pour voir le détail.</div>';
+  html += '</table><div class="info" style="color:var(--mut)">Score = écart en secondes sur 1000 m par rapport à la référence du parcours (moyenne pondérée ou meilleure course sur la surface du jour), ajusté au poids porté aujourd\'hui. Plus c\'est bas, mieux c\'est. Touche un cheval pour voir le détail.</div>';
   document.getElementById('res').innerHTML = html;
 }
 function copierDiag(){
