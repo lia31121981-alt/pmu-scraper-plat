@@ -248,7 +248,15 @@ async function chargerProgramme(){
 /* ---------- Écarts en longueurs ---------- */
 function longueurs(v){
   if(v == null) return null;
-  const s = sansAccent(typeof v === 'object' ? (v.libelleCourt || v.libelleLong || v.identifiant || '') : v).replace(/_/g,' ').trim();
+  let s = sansAccent(typeof v === 'object' ? (v.rawValue || v.libelleCourt || v.libelleLong || '') : v).replace(/_/g,' ').trim();
+  if(typeof v === 'object' && (!s || longueursTexte(s) == null) && v.knownValue && v.knownValue !== 'INCONNU') s = motsEnChiffres(sansAccent(v.knownValue).replace(/_/g,' '));
+  return longueursTexte(s);
+}
+function motsEnChiffres(s){
+  const n = {une:1,un:1,deux:2,trois:3,quatre:4,cinq:5,six:6,sept:7,huit:8,neuf:9,dix:10,onze:11,douze:12,quinze:15,vingt:20};
+  return s.replace(/trois quarts?/g,'3/4').replace(/(\w+) et demie?/g,(m,a)=>(n[a]||a)+' 1/2').replace(/demie?/g,'1/2').replace(/quart/g,'1/4').replace(/\b(\w+)\b/g,m=>n[m]!=null?n[m]:m);
+}
+function longueursTexte(s){
   if(!s) return null;
   if(/loin|dist|tl/.test(s)) return 99;
   if(/nez/.test(s)) return 0.05;
@@ -351,33 +359,41 @@ async function analyser(btn, r, c){
         const place = placeDe(lui);
         if(!place){ ligne.ko = 'non classé'; continue; }
         ligne.place = place;
-        // Écart cumulé en longueurs avec le gagnant
-        let L = 0;
-        if(place > 1){
-          // Écarts connus (le PMU ne donne souvent que les premiers + le cheval lui-même)
-          const connus = {};
-          for(const x of (cc.participants || [])){
-            const pl = placeDe(x);
-            if(pl && pl > 1 && pl <= place){ const l = longueurs(x.distanceAvecPrecedent); if(l != null && l < 99) connus[pl] = l; }
-          }
-          const vals = Object.values(connus);
-          if(!(place in connus) && !vals.length){ ligne.ko = 'écarts inconnus'; continue; }
-          // Écart manquant = moyenne des écarts connus de la course (1 L par défaut)
-          const moyL = vals.length ? vals.reduce((a,b)=>a+b,0)/vals.length : 1;
-          let manquants = 0;
-          for(let k = 2; k <= place; k++){ if(k in connus) L += connus[k]; else { L += moyL; manquants++; } }
-          ligne.estime = manquants;
-          if(L > 15){ ligne.ko = 'battu de loin (' + L.toFixed(1) + ' L)'; continue; }
-        }
-        ligne.L = L;
-        // Terrain et temps du vainqueur
+        // Terrain (programme du jour de la course, sinon état indiqué dans la performance)
         const prog = await retrouverCourse(cc.date, typeof cc.hippodrome === 'object' ? (cc.hippodrome && cc.hippodrome.libelleCourt) : cc.hippodrome, cc.distance, cc.nomPrix || cc.libelle);
         const terrain = prog ? resolveTerrain(prog) : ((cc.penetrometre || cc.etatTerrain) ? resolveTerrain(cc) : null);
         if(!terrain){ ligne.ko = 'terrain inconnu'; continue; }
         ligne.terrain = terrain;
         const tWin = toSeconds(cc.tempsDuPremier) || (prog && toSeconds(prog.dureeCourse));
-        if(!tWin){ ligne.ko = 'pas de temps'; continue; }
-        const t = tWin + L * P.secParL;
+        // 1) Temps du cheval donné par le PMU : réduction kilométrique × distance
+        let t = null;
+        const rk = toSeconds(lui.reductionKilometrique);
+        if(rk){
+          const tRk = rk * cc.distance / 1000;
+          if(!tWin || tRk >= tWin - 0.5) { t = tRk; ligne.viaRK = true; }
+        }
+        // 2) Sinon : temps du gagnant + écarts en longueurs
+        if(t == null){
+          if(!tWin){ ligne.ko = 'pas de temps'; continue; }
+          let L = 0;
+          if(place > 1){
+            const connus = {};
+            for(const x of (cc.participants || [])){
+              const pl = placeDe(x);
+              if(pl && pl > 1 && pl <= place){ const l = longueurs(x.distanceAvecPrecedent); if(l != null && l < 99) connus[pl] = l; }
+            }
+            const vals = Object.values(connus);
+            if(!(place in connus) && !vals.length){ ligne.ko = 'écarts inconnus'; continue; }
+            const moyL = vals.length ? vals.reduce((a,b)=>a+b,0)/vals.length : 1;
+            let manquants = 0;
+            for(let k = 2; k <= place; k++){ if(k in connus) L += connus[k]; else { L += moyL; manquants++; } }
+            ligne.estime = manquants;
+          }
+          ligne.L = L;
+          t = tWin + L * P.secParL;
+        }
+        ligne.t = t;
+        if(tWin && t - tWin > 15 * P.secParL){ ligne.ko = 'battu de loin (' + ((t - tWin) / P.secParL).toFixed(1) + ' L)'; continue; }
         const poids = toKg(lui.poidsJockey) || toKg(lui.handicapPoids) || toKg(lui.poids) || toKg(lui.poidsConditionMonte);
         ligne.poids = poids;
         const corr = poids != null ? P.secParKg * (cc.distance/1600) * (poids - P.poidsRef) : 0;
@@ -422,7 +438,7 @@ function afficherResultats(lignes){
       + '<td class="' + cls(l.score) + '"><b>' + fmtEcart(l.score) + '</b></td><td class="' + cls(l.best) + '">' + fmtEcart(l.best) + '</td><td class="' + cls(l.moy) + '">' + fmtEcart(l.moy) + '</td><td>' + l.nbOk + '/' + l.nbTot + '</td></tr>';
     html += '<tr class="det" id="d' + i + '"><td colspan="8">' + (l.det.length ? l.det.map(d =>
       d.ecart1000 != null
-        ? '<div>' + d.date + ' · ' + d.hippo + ' ' + d.dist + 'm ' + d.terrain + ' · ' + d.age + ' ans · ' + d.place + 'e à ' + (d.estime ? '~' : '') + d.L.toFixed(2) + ' L' + (d.estime ? ' (' + d.estime + ' écart' + (d.estime > 1 ? 's' : '') + ' estimé' + (d.estime > 1 ? 's' : '') + ')' : '') + ' · ' + (d.poids ?? '?') + ' kg → corrigé ' + fmtTemps(d.tCorr) + ' / réf ' + fmtTemps(d.ref) + ' = <b class="' + cls(d.ecart1000) + '">' + fmtEcart(d.ecart1000) + ' s/1000m</b></div>'
+        ? '<div>' + d.date + ' · ' + d.hippo + ' ' + d.dist + 'm ' + d.terrain + ' · ' + d.age + ' ans · ' + d.place + 'e · ' + (d.viaRK ? 'temps PMU ' + fmtTemps(d.t) : (d.estime ? '~' : '') + d.L.toFixed(2) + ' L' + (d.estime ? ' (' + d.estime + ' écart' + (d.estime > 1 ? 's' : '') + ' estimé' + (d.estime > 1 ? 's' : '') + ')' : '')) + ' · ' + (d.poids ?? '?') + ' kg → corrigé ' + fmtTemps(d.tCorr) + ' / réf ' + fmtTemps(d.ref) + ' = <b class="' + cls(d.ecart1000) + '">' + fmtEcart(d.ecart1000) + ' s/1000m</b></div>'
         : '<div class="ko">' + d.date + ' · ' + d.hippo + ' ' + (d.dist||'') + 'm · ✗ ' + d.ko + '</div>'
     ).join('') : '<div class="ko">Aucune course passée en plat.</div>') + '</td></tr>';
   });
