@@ -95,6 +95,9 @@ function toKg(v){
   return v > 200 ? v/10 : v;
 }
 
+// Tranches d'allocation : P < 20 000 € ≤ M < 40 000 € ≤ G
+function trancheAlloc(a){ if(!a) return '?'; return a < 20000 ? 'P' : (a < 40000 ? 'M' : 'G'); }
+
 let base = {};
 let fileLabel = '';
 
@@ -112,7 +115,7 @@ async function scrapeOneDay(pmuDate, dateFR, poidsRef, secParKg){
         const gagnant = parts.find(p => p.ordreArrivee === 1);
         if(!diag){
           diag = true;
-          log('  🔍 Diagnostic R' + reu.numOfficiel + 'C' + c.numOrdre + ' ' + hippoRaw + ' : dureeCourse=' + c.dureeCourse + ' penetrometre=' + JSON.stringify(c.penetrometre) + (gagnant ? ' · gagnant tempsObtenu=' + gagnant.tempsObtenu + ' handicapPoids=' + gagnant.handicapPoids + ' poidsConditionMonte=' + gagnant.poidsConditionMonte + ' age=' + gagnant.age : ' · pas de gagnant'));
+          log('  🔍 Diagnostic R' + reu.numOfficiel + 'C' + c.numOrdre + ' ' + hippoRaw + ' : dureeCourse=' + c.dureeCourse + ' penetrometre=' + JSON.stringify(c.penetrometre) + (gagnant ? ' · gagnant tempsObtenu=' + gagnant.tempsObtenu + ' handicapPoids=' + gagnant.handicapPoids + ' poidsConditionMonte=' + gagnant.poidsConditionMonte + ' age=' + gagnant.age + ' allocation=' + (c.montantPrix || c.montantTotalOffert) : ' · pas de gagnant'));
         }
         if(!gagnant){ sansTemps++; continue; }
         const t = toSeconds(c.dureeCourse) || toSeconds(gagnant.tempsObtenu);
@@ -126,11 +129,13 @@ async function scrapeOneDay(pmuDate, dateFR, poidsRef, secParKg){
         const terrain = resolveTerrain(c);
         const age = gagnant.age || null;
         const classeAge = age == null ? '?' : (age >= 4 ? '4+' : String(age));
-        const key = [hippo, dist, terrain, classeAge].join('|');
-        if(!base[key]) base[key] = { hippo, dist, terrain, age: classeAge, courses: [], moyenne: null };
+        const allocation = c.montantPrix || c.montantTotalOffert || null;
+        const tranche = trancheAlloc(allocation);
+        const key = [hippo, dist, terrain, classeAge, tranche].join('|');
+        if(!base[key]) base[key] = { hippo, dist, terrain, age: classeAge, alloc: tranche, courses: [], moyenne: null };
         const cheval = titleCase(gagnant.nom || '?');
         if(!base[key].courses.some(x => x.date === dateFR && x.cheval === cheval)){
-          base[key].courses.push({ date: dateFR, cheval, age, poids, temps: Math.round(t*100)/100, tempsCorrige: tCorr });
+          base[key].courses.push({ date: dateFR, cheval, age, allocation, poids, temps: Math.round(t*100)/100, tempsCorrige: tCorr });
           ajout++;
         }
         await sleep(120);
