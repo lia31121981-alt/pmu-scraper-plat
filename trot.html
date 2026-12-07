@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PMU TROT RK</title>
+<style>
+:root{--bg:#080c10;--sur:#0e1419;--bor:#1e2d3d;--acc:#ffb300;--grn:#00e87a;--red:#ff4455;--txt:#c8d8e8;--mut:#607080;}
+*{box-sizing:border-box;margin:0;padding:0;}
+body{background:var(--bg);color:var(--txt);font-family:sans-serif;font-size:15px;}
+.wrap{max-width:760px;margin:0 auto;padding:1rem;}
+h1{text-align:center;letter-spacing:4px;color:#fff;margin:0.5rem 0 1rem;}
+h1 span{color:var(--acc);}
+h2{font-size:0.8rem;letter-spacing:2px;color:var(--acc);margin-bottom:0.7rem;}
+.section{background:var(--sur);border:1px solid var(--bor);border-radius:6px;padding:1rem;margin-bottom:1rem;}
+label{font-size:0.7rem;color:var(--mut);display:block;margin-bottom:0.3rem;}
+input,select{background:var(--bg);border:1px solid var(--bor);border-radius:4px;color:var(--txt);padding:0.5rem;width:100%;font-size:0.9rem;}
+input[type=checkbox]{width:auto;}
+.row{display:flex;gap:0.6rem;align-items:flex-end;flex-wrap:wrap;}
+.row>div{flex:1;min-width:110px;}
+.btn{background:var(--acc);color:#1a1000;border:none;border-radius:4px;font-weight:700;padding:0.65rem 1rem;cursor:pointer;}
+.btn.sec{background:transparent;color:var(--mut);border:1px solid var(--bor);}
+.btn:disabled{opacity:0.4;}
+.info{font-size:0.8rem;margin-top:0.6rem;}
+.info strong{color:var(--grn);}
+.reu{margin-top:0.8rem;}
+.reu-t{font-size:0.75rem;color:var(--mut);margin-bottom:0.3rem;}
+.cbtn{display:inline-block;margin:0 0.3rem 0.3rem 0;padding:0.45rem 0.6rem;border:1px solid var(--bor);border-radius:4px;background:var(--bg);color:var(--txt);font-size:0.8rem;cursor:pointer;}
+.cbtn.on{border-color:var(--acc);color:var(--acc);}
+.chk{display:flex;align-items:center;gap:0.4rem;font-size:0.8rem;color:var(--txt);margin-top:0.6rem;}
+#log{font-family:monospace;font-size:0.65rem;white-space:pre-wrap;max-height:200px;overflow-y:auto;background:var(--bg);border:1px solid var(--bor);border-radius:4px;padding:0.6rem;margin-top:0.7rem;display:none;}
+table{width:100%;border-collapse:collapse;font-size:0.8rem;}
+th{color:var(--mut);font-weight:400;text-align:left;padding:0.3rem;border-bottom:1px solid var(--bor);font-size:0.7rem;}
+td{padding:0.45rem 0.3rem;border-bottom:1px solid var(--bor);vertical-align:top;}
+tr.h{cursor:pointer;}
+.rk{color:var(--acc);font-weight:700;}
+.best{color:var(--grn);font-weight:700;}
+.det{display:none;background:var(--bg);font-size:0.7rem;color:var(--mut);}
+.det td{padding:0.5rem;}
+.det div{margin-bottom:0.3rem;}
+.det .ko{opacity:0.5;}
+.det b{color:var(--txt);}
+.jour{font-size:0.85rem;margin-top:0.6rem;color:var(--txt);}
+.jour b{color:var(--acc);}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>PMU TROT <span>RK</span></h1>
+
+<div class="section">
+  <h2>1 · BASE DE RÉFÉRENCE RK</h2>
+  <label>Ton fichier de base (.json avec « att » et « mon »)</label>
+  <input type="file" id="fichierBase" accept=".json,application/json" onchange="chargerBase(this.files[0])">
+  <div class="info" id="baseInfo">Aucune base chargée (la méthode « sans base » reste disponible).</div>
+</div>
+
+<div class="section">
+  <h2>2 · COURSE DU JOUR</h2>
+  <div class="row">
+    <div><label>Date</label><input type="date" id="date"></div>
+    <button class="btn" onclick="chargerProgramme()">PROGRAMME</button>
+  </div>
+  <div id="prog"></div>
+</div>
+
+<div class="section">
+  <h2>3 · RÉGLAGES (valeurs PCM-PRO)</h2>
+  <div class="row">
+    <div><label>Méthode</label><select id="methode"><option value="base">Écart à la référence de ta base</option><option value="brut">RK corrigée brute (sans base)</option></select></div>
+    <div><label>Classer par</label><select id="mode"><option value="best">Meilleure course</option><option value="moy3">Moyenne des 3 meilleures</option></select></div>
+  </div>
+  <div class="row" style="margin-top:0.6rem">
+    <div><label>Distance : s par 25 m</label><input type="number" id="kDist" value="0.1" step="0.01"></div>
+    <div><label>Autostart vs volté (s)</label><input type="number" id="kAuto" value="0.7" step="0.1"></div>
+    <div><label>Recul : s par 25 m</label><input type="number" id="kRecul" value="0.3" step="0.05"></div>
+  </div>
+  <div class="row" style="margin-top:0.6rem">
+    <div><label>Ferrure D4 (s)</label><input type="number" id="kD4" value="0.6" step="0.1"></div>
+    <div><label>Ferrure DP (s)</label><input type="number" id="kDP" value="0.3" step="0.1"></div>
+    <div><label>Ferrure DA (s)</label><input type="number" id="kDA" value="0.2" step="0.1"></div>
+  </div>
+  <div class="row" style="margin-top:0.6rem">
+    <div><label>Monté vs attelé (s)</label><input type="number" id="kMonte" value="0.5" step="0.1"></div>
+    <div><label>Malus endurance (s par 500 m plus court)</label><input type="number" id="kEndu" value="1" step="0.1"></div>
+    <div><label>Min. tranches dans la référence</label><input type="number" id="minTranches" value="20" min="1"></div>
+  </div>
+  <div class="row" style="margin-top:0.6rem">
+    <div><label>Courses étudiées par cheval (0 = toutes)</label><input type="number" id="nbMax" value="0" min="0"></div>
+    <div><label>Écart de distance max (m, 0 = aucun)</label><input type="number" id="ecartMax" value="0" min="0" step="25"></div>
+  </div>
+  <label class="chk"><input type="checkbox" id="memeDisc" checked> Priorité à la discipline du jour (l'autre n'est utilisée que si le cheval n'a aucune course dans celle du jour)</label>
+  <button class="btn sec" style="margin-top:0.7rem" onclick="resetCoef()">Remettre les valeurs PCM-PRO</button>
+</div>
+
+<div class="section" id="resSec" style="display:none">
+  <h2 id="resTitre">4 · CLASSEMENT</h2>
+  <div id="jour"></div>
+  <div id="res"></div>
+  <div id="log"></div>
+  <button class="btn sec" style="margin-top:0.7rem" onclick="copierDiag()">📋 Copier le diagnostic</button>
+</div>
+
+<div class="section">
+  <h2>5 · MODE TEST (courses déjà courues)</h2>
+  <div class="row">
+    <div><label>Du</label><input type="date" id="testDu"></div>
+    <div><label>Au (14 jours max)</label><input type="date" id="testAu"></div>
+    <div><label>Discipline</label><select id="testDisc"><option value="ATTELE">Attelé</option><option value="MONTE">Monté</option><option value="LES2">Les deux</option></select></div>
+  </div>
+  <label class="chk"><input type="checkbox" id="testFrance" checked> Hippodromes français seulement</label>
+  <button class="btn" id="testBtn" style="margin-top:0.6rem" onclick="lancerTest()">▶ TESTER</button>
+  <div id="testRes"></div>
+  <button class="btn sec" style="margin-top:0.7rem" onclick="copierBilan()">📋 Copier le bilan</button>
+</div>
+</div>
+
+<script>
+document.getElementById('date').valueAsDate = new Date();
+{ const h = new Date(Date.now() - 86400000); document.getElementById('testDu').valueAsDate = h; document.getElementById('testAu').valueAsDate = h; }
+
+/* ---------- Réglages enregistrés ---------- */
+const CHAMPS = ['methode','mode','kDist','kAuto','kRecul','kD4','kDP','kDA','kMonte','kEndu','minTranches','nbMax','ecartMax','memeDisc'];
+const DEFAUTS = { methode:'base', mode:'best', kDist:'0.1', kAuto:'0.7', kRecul:'0.3', kD4:'0.6', kDP:'0.3', kDA:'0.2', kMonte:'0.5', kEndu:'1', minTranches:'20', nbMax:'0', ecartMax:'0', memeDisc:true };
+function sauver(){ try { const o = {}; CHAMPS.forEach(k => { const el = document.getElementById(k); o[k] = el.type === 'checkbox' ? el.checked : el.value; }); localStorage.setItem('trotRk', JSON.stringify(o)); } catch(e){} }
+function appliquer(o){ CHAMPS.forEach(k => { const el = document.getElementById(k); if(o[k] == null) return; if(el.type === 'checkbox') el.checked = o[k]; else el.value = o[k]; }); }
+try { const o = JSON.parse(localStorage.getItem('trotRk') || 'null'); if(o) appliquer(o); } catch(e){}
+CHAMPS.forEach(k => document.getElementById(k).addEventListener('change', sauver));
+function resetCoef(){ appliquer(DEFAUTS); sauver(); }
+function coefs(){
+  const n = (id, d) => { const v = parseFloat(document.getElementById(id).value); return isNaN(v) ? d : v; };
+  return {
+    methode: document.getElementById('methode').value, mode: document.getElementById('mode').value,
+    kDist: n('kDist',0.1), kAuto: n('kAuto',0.7), kRecul: n('kRecul',0.3),
+    fer: { D4: n('kD4',0.6), DP: n('kDP',0.3), DA: n('kDA',0.2), FERRE: 0 },
+    kMonte: n('kMonte',0.5), kEndu: n('kEndu',1), minTranches: n('minTranches',20),
+    nbMax: parseInt(document.getElementById('nbMax').value) || 0,
+    ecartMax: parseInt(document.getElementById('ecartMax').value) || 0,
+    memeDisc: document.getElementById('memeDisc').checked
+  };
+}
+
+/* ---------- Outils ---------- */
+async function fetchJson(path){
+  const res = await fetch('/api/pmu-proxy?path=' + encodeURIComponent(path));
+  if(!res.ok) throw new Error('HTTP ' + res.status);
+  return await res.json();
+}
+function log(m){ const el=document.getElementById('log'); el.style.display='block'; el.textContent+=m+'\n'; el.scrollTop=el.scrollHeight; }
+function titleCase(s){ return String(s).toLowerCase().replace(/(^|[\s\-'])(\S)/g,(m,a,c)=>a+c.toUpperCase()); }
+function sansAccent(s){ return String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase(); }
+function slug(s){ return sansAccent(s).replace(/[^a-z0-9]/g,''); }
+function toRk(v){ if(v == null || isNaN(v) || v <= 0) return null; return v >= 30000 ? v/1000 : (v >= 3000 ? v/100 : v); }
+function fmtRk(s){ if(s == null) return '-'; const m = Math.floor(s/60); const r = (s - m*60).toFixed(2); return m + "'" + (r < 10 ? '0' : '') + r + '"'; }
+function sg(x){ return (x >= 0 ? '+' : '') + x.toFixed(2); }
+function placeDe(p){ const pl = p.place; if(pl == null) return null; if(typeof pl === 'object') return pl.place > 0 ? pl.place : null; return pl > 0 ? pl : null; }
+function estDisq(p){ const pl = p.place; const st = pl && typeof pl === 'object' ? (pl.statusArrivee || '') + ' ' + (pl.rawValue || '') : String(pl || ''); return /DISQ|DAI|DPG|ARRET|TOMBE|NON_PARTANT|^\s*D\s*$/i.test(st) || !placeDe(p); }
+// Ferrure : D4 / DA / DP / FERRE (accepte les codes PMU et ceux de ta base)
+function ferrure(v){
+  if(v == null) return null;
+  const s = sansAccent(typeof v === 'object' ? JSON.stringify(v) : v).toUpperCase();
+  if(!s.trim()) return null;
+  if(/ANTERIEURS.?POSTERIEURS|D4|4 PIEDS|QUATRE/.test(s)) return 'D4';
+  if(/POSTERIEUR|\bDP\b/.test(s)) return 'DP';
+  if(/ANTERIEUR|\bDA\b/.test(s)) return 'DA';
+  if(/FERR|SANS_FERRURE|^NON$/.test(s)) return 'FERRE';
+  return null;
+}
+function departDe(obj){ const s = JSON.stringify(obj || {}).toUpperCase(); if(/AUTO.?START/.test(s)) return 'A'; if(/VOLT/.test(s)) return 'V'; return null; }
+function disciplineDe(x){ const s = String(x || '').toUpperCase(); if(/MONTE/.test(s)) return 'mon'; if(/ATTELE|TROT/.test(s)) return 'att'; return null; }
+
+/* ---------- Base : index compact (disc|hippo|dist|mode) ---------- */
+let INDEX = {}, HIPPOS = { att: new Set(), mon: new Set() };
+function idb(){ return new Promise((ok, ko) => { const r = indexedDB.open('trotRk', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); }); }
+async function idbSet(k, v){ try { const db = await idb(); db.transaction('kv','readwrite').objectStore('kv').put(v, k); } catch(e){} }
+async function idbGet(k){ try { const db = await idb(); return await new Promise(ok => { const r = db.transaction('kv').objectStore('kv').get(k); r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); }); } catch(e){ return null; } }
+function majHippos(){ HIPPOS = { att: new Set(), mon: new Set() }; for(const k in INDEX){ const [d, h] = k.split('|'); HIPPOS[d].add(h); } }
+function afficherBase(){
+  const n = Object.keys(INDEX).length;
+  document.getElementById('baseInfo').innerHTML = n ? 'Parcours <strong>' + n + '</strong> · attelé <strong>' + Object.keys(INDEX).filter(k => k.startsWith('att')).length + '</strong> · monté <strong>' + Object.keys(INDEX).filter(k => k.startsWith('mon')).length + '</strong>' : 'Aucune base chargée.';
+}
+async function chargerBase(f){
+  if(!f) return;
+  document.getElementById('baseInfo').textContent = 'Lecture du fichier…';
+  try {
+    const d = JSON.parse(await f.text());
+    const idx = {};
+    for(const disc of ['att','mon']){
+      for(const p of Object.values(d[disc] || {})){
+        const t = (p.tranches || []).filter(x => x > 0);
+        const ref = p.moyenne || (t.length ? t.reduce((a,b)=>a+b,0)/t.length : null);
+        if(!ref || !p.hippo || !p.dist) continue;
+        const key = disc + '|' + slug(p.hippo) + '|' + p.dist + '|' + (p.mode || '?');
+        if(!idx[key] || t.length > idx[key].n) idx[key] = { ref, n: t.length, nom: p.hippo };
+      }
+    }
+    INDEX = idx; majHippos();
+    await idbSet('index', INDEX);
+    afficherBase();
+  } catch(e){ document.getElementById('baseInfo').textContent = 'Fichier illisible : ' + e.message; }
+}
+(async () => { const b = await idbGet('index'); if(b && Object.keys(b).length){ INDEX = b; majHippos(); afficherBase(); } })();
+// Trouve la référence : nom exact, sinon nom approchant ; mode inconnu → celui qui existe
+function trouverRef(disc, hippoRaw, dist, mode){
+  let h = slug(hippoRaw);
+  if(!HIPPOS[disc].has(h)){ const c = [...HIPPOS[disc]].find(x => x.includes(h) || h.includes(x)); if(c) h = c; else return null; }
+  const modes = mode ? [mode] : ['V','A'];
+  for(const m of modes){ const r = INDEX[disc + '|' + h + '|' + dist + '|' + m]; if(r) return { ...r, mode: m }; }
+  return null;
+}
+
+/* ---------- Programme ---------- */
+function dateInput(){ const [y,m,d] = document.getElementById('date').value.split('-'); return { pmu: d+m+y }; }
+const progCache = {};
+function getProgramme(pmuDate){
+  if(!progCache[pmuDate]) progCache[pmuDate] = fetchJson('/rest/client/7/programme/' + pmuDate).then(p => (p.programme && p.programme.reunions) || []).catch(e => { delete progCache[pmuDate]; throw e; });
+  return progCache[pmuDate];
+}
+const estTrot = c => /ATTELE|MONTE/.test(String(c.discipline || '').toUpperCase());
+async function chargerProgramme(){
+  const el = document.getElementById('prog');
+  el.innerHTML = '<div class="info">Chargement…</div>';
+  try {
+    const reunions = await getProgramme(dateInput().pmu);
+    let html = '';
+    for(const reu of reunions){
+      const cs = (reu.courses || []).filter(estTrot);
+      if(!cs.length) continue;
+      html += '<div class="reu"><div class="reu-t">R' + reu.numOfficiel + ' · ' + (reu.hippodrome ? reu.hippodrome.libelleCourt : '?') + '</div>';
+      for(const c of cs) html += '<span class="cbtn" onclick="analyser(this,' + reu.numOfficiel + ',' + c.numOrdre + ')">C' + c.numOrdre + ' · ' + c.distance + 'm ' + (disciplineDe(c.discipline) === 'mon' ? 'M' : 'A') + (departDe(c) === 'A' ? ' auto' : '') + '</span>';
+      html += '</div>';
+    }
+    el.innerHTML = html || '<div class="info">Aucune course de trot ce jour-là.</div>';
+  } catch(e){ el.innerHTML = '<div class="info">Erreur : ' + e.message + '</div>'; }
+}
+async function retrouverCourse(dateMs, hippoRaw, dist){
+  try {
+    const f = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(dateMs)).split('/');
+    const reunions = await getProgramme(f[0] + f[1] + f[2]);
+    const h = slug(hippoRaw);
+    for(const reu of reunions){
+      const hr = slug(reu.hippodrome && reu.hippodrome.libelleCourt);
+      if(!(hr === h || hr.includes(h) || h.includes(hr))) continue;
+      const c = (reu.courses || []).find(x => estTrot(x) && x.distance === dist);
+      if(c) return c;
+    }
+  } catch(e){}
+  return null;
+}
+async function getPerformances(pmuDate, r, c){
+  for(const cl of [61, 7]){
+    try { const j = await fetchJson('/rest/client/' + cl + '/programme/' + pmuDate + '/R' + r + '/C' + c + '/performances-detaillees/pretty'); if(j && j.participants) return j.participants; }
+    catch(e){}
+  }
+  return [];
+}
+
+/* ---------- Calcul d'une course ---------- */
+let DIAG = '', DERNIER = [], JOUR = null;
+async function calculerCourse(pmu, r, c, K, avecLog){
+  const reu = (await getProgramme(pmu)).find(x => x.numOfficiel === r);
+  const cj = reu && (reu.courses || []).find(x => x.numOrdre === c);
+  if(!cj) throw new Error('course introuvable');
+  const jour = { hippo: titleCase(reu.hippodrome && reu.hippodrome.libelleCourt || '?'), dist: cj.distance, disc: disciplineDe(cj.discipline) || 'att', depart: departDe(cj) || 'V' };
+  let partants = (await fetchJson('/rest/client/7/programme/' + pmu + '/R' + r + '/C' + c + '/participants')).participants || [];
+  partants = partants.filter(p => !/NON_PARTANT/i.test(p.statut || ''));
+  const perfs = await getPerformances(pmu, r, c);
+  if(avecLog) log(partants.length + ' partants · performances pour ' + perfs.length + ' chevaux');
+  if(!DIAG && partants[0]) DIAG = 'PARTANT DU JOUR : ' + JSON.stringify(partants[0]).slice(0, 600);
+
+  const lignes = [];
+  for(const p of partants){
+    const nom = titleCase(p.nom || '?');
+    const ferJ = ferrure(p.deferre) || 'FERRE';
+    const reculJ = p.handicapDistance && p.handicapDistance > cj.distance ? p.handicapDistance - cj.distance : 0;
+    const perf = perfs.find(x => x.numPmu === p.numPmu) || perfs.find(x => slug(x.nomCheval || x.nom) === slug(p.nom));
+    let histo = ((perf && perf.coursesCourues) || []).filter(x => disciplineDe(x.discipline || 'TROT') ).sort((a,b) => (b.date||0) - (a.date||0));
+    if(K.nbMax > 0) histo = histo.slice(0, K.nbMax);
+    const det = [];
+    for(const cc of histo){
+      if(DIAG.indexOf('COURSE PASSEE') < 0) DIAG += '\nCOURSE PASSEE : ' + JSON.stringify(cc).slice(0, 1500);
+      const hippoRaw = typeof cc.hippodrome === 'object' ? (cc.hippodrome && cc.hippodrome.libelleCourt) : cc.hippodrome;
+      const L = { date: cc.date ? new Date(cc.date).toLocaleDateString('fr-FR') : '?', hippo: titleCase(hippoRaw || '?'), dist: cc.distance };
+      det.push(L);
+      try {
+        const disc = disciplineDe(cc.discipline || 'ATTELE');
+        if(!disc){ L.ko = 'pas du trot'; continue; }
+        L.disc = disc;
+        const lui = (cc.participants || []).find(x => x.itsHim);
+        if(!lui){ L.ko = 'cheval introuvable'; continue; }
+        if(estDisq(lui)){ L.ko = 'disqualifié / non classé'; L.dq = true; continue; }
+        L.place = placeDe(lui);
+        const rk = toRk(lui.reductionKilometrique);
+        if(!rk){ L.ko = 'pas de RK'; continue; }
+        L.rk = rk;
+        L.loin = K.ecartMax > 0 && Math.abs(cc.distance - jour.dist) > K.ecartMax;
+        let depart = departDe(cc);
+        if(!depart){ const pc = await retrouverCourse(cc.date, hippoRaw, cc.distance); depart = pc ? departDe(pc) : null; }
+        L.depart = depart;
+        // Corrections communes : ferrure (seulement si différente), recul
+        const ferP = ferrure(lui.deferre || lui.ferrure);
+        L.fer = ferP;
+        const dFer = ferP ? (K.fer[ferP] || 0) - (K.fer[ferJ] || 0) : 0;
+        const reculP = lui.distanceParcourue && lui.distanceParcourue > cc.distance ? lui.distanceParcourue - cc.distance : 0;
+        const dRecul = K.kRecul * (reculJ - reculP) / 25;
+        L.dFer = dFer; L.dRecul = dRecul;
+        if(K.methode === 'base'){
+          const ref = trouverRef(disc, hippoRaw, cc.distance, depart);
+          if(!ref){ L.ko = 'parcours absent de ta base (' + L.hippo + ' ' + cc.distance + ' ' + (depart || '?') + ' ' + disc + ')'; continue; }
+          if(ref.n < K.minTranches){ L.ko = 'référence peu fournie (' + ref.n + ' tranches)'; continue; }
+          L.ref = ref.ref; L.depart = ref.mode;
+          const dEndu = cc.distance < jour.dist ? K.kEndu * (jour.dist - cc.distance) / 500 : 0;
+          L.dEndu = dEndu;
+          L.score = (rk + dFer + dRecul + dEndu) - ref.ref;
+        } else {
+          const dDist = K.kDist * (jour.dist - cc.distance) / 25;
+          const dDep = (jour.depart === 'A' ? -K.kAuto : 0) - (depart === 'A' ? -K.kAuto : 0);
+          const dDisc = (jour.disc === 'mon' ? K.kMonte : 0) - (disc === 'mon' ? K.kMonte : 0);
+          L.dDist = dDist; L.dDep = dDep; L.dDisc = dDisc;
+          L.score = rk + dFer + dRecul + dDist + dDep + dDisc;
+        }
+      } catch(e){ L.ko = 'erreur : ' + e.message; }
+    }
+    let ok = det.filter(x => x.score != null && !x.ko);
+    if(K.ecartMax > 0){
+      const dedans = ok.filter(x => !x.loin);
+      if(dedans.length){ ok.filter(x => x.loin).forEach(x => x.ko = 'distance trop éloignée (' + x.dist + ' m)'); ok = dedans; }
+    }
+    if(K.memeDisc && ok.some(x => x.disc === jour.disc)){ ok.filter(x => x.disc !== jour.disc).forEach(x => x.ko = 'autre discipline'); ok = ok.filter(x => x.disc === jour.disc); }
+    const best = ok.length ? ok.reduce((a,b) => b.score < a.score ? b : a) : null;
+    const trois = [...ok].sort((a,b) => a.score - b.score).slice(0, 3);
+    const moy3 = trois.length ? trois.reduce((s,x)=>s+x.score,0) / trois.length : null;
+    if(best) best.meilleure = true;
+    const rap = p.dernierRapportDirect || p.dernierRapportReference;
+    lignes.push({ num: p.numPmu, nom, age: p.age, ferJ, reculJ, cote: rap && rap.rapport ? rap.rapport : null, arrivee: p.ordreArrivee || null,
+      best: best ? best.score : null, moy3, nbOk: ok.length, nbTot: det.length, nbDq: det.filter(x => x.dq).length, det,
+      src: best ? best.hippo + ' ' + best.dist + 'm (' + best.date + ')' : '', score: K.mode === 'moy3' ? moy3 : (best ? best.score : null) });
+    if(avecLog){
+      const raisons = {}; det.filter(x => x.ko).forEach(x => { const k = x.ko.replace(/ \(.*$/,''); raisons[k] = (raisons[k]||0) + 1; });
+      log('✓ ' + p.numPmu + ' ' + nom + ' : ' + ok.length + '/' + det.length + (Object.keys(raisons).length ? ' · rejets : ' + Object.entries(raisons).map(([k,n]) => k + ' ×' + n).join(', ') : ''));
+    }
+  }
+  lignes.sort((a,b) => (a.score == null) - (b.score == null) || a.score - b.score);
+  return { jour, lignes };
+}
+function confiance(lignes){
+  const cl = lignes.filter(l => l.score != null);
+  if(cl.length < 2) return { ecart: null, niveau: 'FAIBLE' };
+  const ecart = cl[1].score - cl[0].score;
+  return { ecart, niveau: ecart >= 0.8 ? 'FORTE' : (ecart >= 0.3 ? 'MOYENNE' : 'FAIBLE') };
+}
+const COUL = { FORTE: 'var(--grn)', MOYENNE: 'var(--acc)', FAIBLE: 'var(--red)' };
+
+async function analyser(btn, r, c){
+  document.querySelectorAll('.cbtn').forEach(b => b.classList.remove('on'));
+  btn.classList.add('on');
+  const K = coefs();
+  if(K.methode === 'base' && !Object.keys(INDEX).length){ alert('Charge d\'abord ta base (étape 1), ou choisis la méthode « sans base ».'); return; }
+  const { pmu } = dateInput();
+  document.getElementById('resSec').style.display = 'block';
+  document.getElementById('res').innerHTML = '<div class="info">Calcul en cours…</div>';
+  document.getElementById('log').textContent = '';
+  document.getElementById('resTitre').textContent = '4 · CLASSEMENT R' + r + 'C' + c;
+  DIAG = '';
+  try {
+    const { jour, lignes } = await calculerCourse(pmu, r, c, K, true);
+    JOUR = jour;
+    const cf = confiance(lignes);
+    document.getElementById('jour').innerHTML = '<div class="jour">Course du jour : <b>' + jour.hippo + ' · ' + jour.dist + ' m · ' + (jour.disc === 'mon' ? 'monté' : 'attelé') + ' · ' + (jour.depart === 'A' ? 'autostart' : 'volté') + '</b></div>'
+      + '<div class="jour">Confiance : <b style="color:' + COUL[cf.niveau] + '">' + cf.niveau + '</b>' + (cf.ecart != null ? ' · le 1er a ' + cf.ecart.toFixed(2) + ' s d\'avance sur le 2e' : '') + '</div>';
+    afficher(lignes, K);
+  } catch(e){ document.getElementById('res').innerHTML = '<div class="info">Erreur : ' + e.message + '</div>'; }
+}
+function afficher(lignes, K){
+  DERNIER = lignes;
+  const base = K.methode === 'base';
+  const tete = lignes.find(l => l.score != null);
+  let rang = 0;
+  let html = '<table><tr><th>#</th><th>N°</th><th>Cheval</th><th>Fer.</th><th>' + (base ? 'Écart' : 'RK corr.') + '</th><th>Retard</th><th>Meill. / moy3</th><th>C.</th></tr>';
+  lignes.forEach((l, i) => {
+    const rk = l.score != null ? ++rang : '-';
+    const v = x => x == null ? '-' : (base ? sg(x) : fmtRk(x));
+    html += '<tr class="h" onclick="toggle(' + i + ')"><td class="rk">' + rk + '</td><td>' + l.num + '</td><td>' + l.nom + '<br><span style="color:var(--mut);font-size:0.7rem">' + (l.age ?? '?') + ' ans' + (l.reculJ ? ' · recul ' + l.reculJ + ' m' : '') + (l.cote ? ' · cote ' + l.cote : '') + '</span></td><td>' + l.ferJ + '</td><td class="best">' + v(l.score) + '</td><td>' + (l.score != null && tete ? '+' + (l.score - tete.score).toFixed(2) : '-') + '</td><td>' + v(l.best) + '<br>' + v(l.moy3) + '</td><td>' + l.nbOk + '/' + l.nbTot + (l.nbDq ? '<br><span style="color:var(--red);font-size:0.7rem">' + l.nbDq + ' DQ</span>' : '') + '</td></tr>';
+    html += '<tr class="det" id="d' + i + '"><td colspan="8">' + (l.det.length ? l.det.map(d => d.score != null && !d.ko
+      ? '<div>' + (d.meilleure ? '★ ' : '') + d.date + ' · ' + d.hippo + ' ' + d.dist + 'm ' + (d.disc === 'mon' ? 'M' : 'A') + (d.depart === 'A' ? ' auto' : (d.depart === 'V' ? ' volté' : '')) + ' · ' + (d.place || '?') + 'e · RK ' + fmtRk(d.rk) + (d.fer ? ' ' + d.fer : '')
+        + (d.dFer ? ' · ferrure ' + sg(d.dFer) : '') + (d.dRecul ? ' · recul ' + sg(d.dRecul) : '') + (d.dEndu ? ' · endurance ' + sg(d.dEndu) : '') + (d.dDist ? ' · distance ' + sg(d.dDist) : '') + (d.dDep ? ' · départ ' + sg(d.dDep) : '') + (d.dDisc ? ' · discipline ' + sg(d.dDisc) : '')
+        + (base ? ' · réf ' + fmtRk(d.ref) + ' → <b>écart ' + sg(d.score) + '</b>' : ' → <b>' + fmtRk(d.score) + '</b>') + '</div>'
+      : '<div class="ko">' + d.date + ' · ' + d.hippo + ' ' + (d.dist || '') + 'm · ✗ ' + d.ko + '</div>'
+    ).join('') : '<div class="ko">Aucune course passée.</div>') + '</td></tr>';
+  });
+  html += '</table><div class="info" style="color:var(--mut)">' + (base ? 'Écart = RK corrigée − RK de référence du parcours dans ta base (négatif = plus rapide que la référence).' : 'RK ramenée à la distance, au départ, à la discipline, à la ferrure et au recul du jour.') + ' Touche un cheval pour le détail ; ★ = sa meilleure course.</div>';
+  document.getElementById('res').innerHTML = html;
+}
+function toggle(i){ const el = document.getElementById('d' + i); el.style.display = el.style.display === 'table-row' ? 'none' : 'table-row'; }
+function resumeK(K){ return 'méthode ' + K.methode + ' · classement ' + K.mode + ' · dist ' + K.kDist + ' · auto ' + K.kAuto + ' · recul ' + K.kRecul + ' · fer D4 ' + K.fer.D4 + ' DP ' + K.fer.DP + ' DA ' + K.fer.DA + ' · monté ' + K.kMonte + ' · endurance ' + K.kEndu + ' · min tranches ' + K.minTranches + ' · écart max ' + (K.ecartMax || 'aucun') + ' · priorité discipline ' + (K.memeDisc ? 'oui' : 'non'); }
+function copierTexte(t, msg){
+  const fin = () => alert(msg);
+  if(navigator.clipboard) navigator.clipboard.writeText(t).then(fin, () => prompt('Copie ce texte :', t));
+  else prompt('Copie ce texte :', t);
+}
+function copierDiag(){
+  let rg = 0;
+  const t = 'COURSE : ' + (JOUR ? JOUR.hippo + ' ' + JOUR.dist + 'm ' + JOUR.disc + ' ' + JOUR.depart : '?') + '\nREGLAGES : ' + resumeK(coefs())
+    + '\n\nCLASSEMENT\n' + DERNIER.map(l => (l.score != null ? ++rg : '-') + '. n°' + l.num + ' ' + l.nom + ' : ' + (l.score != null ? l.score.toFixed(2) : '-') + ' [' + l.src + '] · ' + l.nbOk + '/' + l.nbTot).join('\n')
+    + '\n\n' + document.getElementById('log').textContent + '\n' + DIAG;
+  copierTexte(t, 'Diagnostic copié, colle-le dans le chat.');
+}
+
+/* ---------- Mode test ---------- */
+let BILAN = '';
+async function getRapports(pmu, r, c){
+  const out = { G: {}, P: {} };
+  try {
+    const j = await fetchJson('/rest/client/1/programme/' + pmu + '/R' + r + '/C' + c + '/rapports-definitifs');
+    const liste = Array.isArray(j) ? j : (j.rapportsDefinitifs || j.rapports || []);
+    for(const t of liste){
+      const cle = /SIMPLE_GAGNANT/.test(t.typePari) ? 'G' : (/SIMPLE_PLACE/.test(t.typePari) ? 'P' : null);
+      if(!cle) continue;
+      for(const rp of (t.rapports || [])){
+        const v = rp.dividendePourUnEuro != null ? rp.dividendePourUnEuro / 100 : null;
+        String(rp.combinaison || '').split(/\D+/).filter(Boolean).forEach(n => { if(v) out[cle][+n] = v; });
+      }
+    }
+  } catch(e){}
+  return out;
+}
+async function lancerTest(){
+  const s = document.getElementById('testDu').value, e = document.getElementById('testAu').value;
+  if(!s || !e || s > e){ alert('Vérifie les dates du test.'); return; }
+  const jours = [];
+  for(let d = new Date(s + 'T12:00:00Z'); d <= new Date(e + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + 1)) jours.push(d.toISOString().slice(0,10));
+  if(jours.length > 14){ alert('14 jours maximum par test.'); return; }
+  const K = coefs();
+  if(K.methode === 'base' && !Object.keys(INDEX).length){ alert('Charge d\'abord ta base, ou choisis la méthode « sans base ».'); return; }
+  const discTest = document.getElementById('testDisc').value;
+  const france = document.getElementById('testFrance').checked;
+  const out = document.getElementById('testRes'), btn = document.getElementById('testBtn');
+  btn.disabled = true; DIAG = '';
+  const res = [];
+  let wake = null; try { if('wakeLock' in navigator) wake = await navigator.wakeLock.request('screen'); } catch(x){}
+  for(const iso of jours){
+    const [y,m,d] = iso.split('-'); const pmu = d+m+y;
+    let reunions = [];
+    try { reunions = await getProgramme(pmu); } catch(x){ continue; }
+    for(const reu of reunions){
+      const pays = reu.pays && (reu.pays.code || reu.pays.libelle);
+      if(france && pays && !/^FR/i.test(pays)) continue;
+      for(const c of (reu.courses || []).filter(estTrot)){
+        const dc = disciplineDe(c.discipline);
+        if(discTest === 'ATTELE' && dc !== 'att') continue;
+        if(discTest === 'MONTE' && dc !== 'mon') continue;
+        out.innerHTML = '<div class="info">Test en cours… ' + d + '/' + m + ' R' + reu.numOfficiel + 'C' + c.numOrdre + ' · ' + res.length + ' courses analysées</div>';
+        try {
+          const { jour, lignes } = await calculerCourse(pmu, reu.numOfficiel, c.numOrdre, K, false);
+          const classes = lignes.filter(l => l.score != null);
+          const gagnant = lignes.find(l => l.arrivee === 1);
+          if(!gagnant || classes.length < 3) continue;
+          const rang = classes.indexOf(gagnant) + 1;
+          const rap = await getRapports(pmu, reu.numOfficiel, c.numOrdre);
+          const p1 = classes[0];
+          const avecCote = lignes.filter(l => l.cote);
+          const fav = avecCote.length ? avecCote.reduce((a,b) => b.cote < a.cote ? b : a) : null;
+          const gainG = l => !l ? null : (l.arrivee === 1 ? (rap.G[l.num] || l.cote || null) : 0);
+          const gainP = l => !l ? null : (l.arrivee >= 1 && l.arrivee <= 3 ? (rap.P[l.num] != null ? rap.P[l.num] : null) : 0);
+          const cf = confiance(lignes);
+          res.push({ date: d+'/'+m, rc: 'R' + reu.numOfficiel + 'C' + c.numOrdre, hippo: jour.hippo, dist: jour.dist, disc: jour.disc, depart: jour.depart, partants: lignes.length, rang,
+            top3App: classes.slice(0,3).map(l => l.num), arrivee: lignes.filter(l => l.arrivee >= 1 && l.arrivee <= 5).sort((a,b) => a.arrivee - b.arrivee).map(l => l.num),
+            premierApp: p1, conf: cf.niveau, ecartConf: cf.ecart,
+            argent: { appG: gainG(p1), appP: gainP(p1), favG: gainG(fav), favP: gainP(fav), coteApp: p1.cote } });
+        } catch(x){}
+      }
+    }
+  }
+  if(wake){ try { await wake.release(); } catch(x){} }
+  btn.disabled = false;
+  afficherTest(res, K);
+}
+function roi(sub, cle){
+  const v = sub.map(r => r.argent[cle]).filter(x => x != null);
+  if(!v.length) return null;
+  const retour = v.reduce((a,b) => a+b, 0);
+  return { n: v.length, benef: retour - v.length, pct: Math.round(100 * (retour - v.length) / v.length) };
+}
+function fmtRoi(x){ return x ? (x.benef >= 0 ? '+' : '') + x.benef.toFixed(2) + ' € (' + (x.pct >= 0 ? '+' : '') + x.pct + ' %) sur ' + x.n + ' €' : '-'; }
+function afficherTest(res, K){
+  const out = document.getElementById('testRes');
+  if(!res.length){ out.innerHTML = '<div class="info">Aucune course courue avec arrivée sur cette période.</div>'; BILAN = ''; return; }
+  const n = res.length, pct = x => Math.round(100 * x / n) + ' %';
+  const hasard = k => Math.round(100 * res.reduce((s,r)=>s+Math.min(1, k / r.partants),0) / n) + ' %';
+  const g1 = res.filter(r => r.rang === 1).length, g3 = res.filter(r => r.rang >= 1 && r.rang <= 3).length, g5 = res.filter(r => r.rang >= 1 && r.rang <= 5).length;
+  const p1 = res.filter(r => r.premierApp.arrivee >= 1 && r.premierApp.arrivee <= 3).length;
+  const rangs = res.filter(r => r.rang >= 1).map(r => r.rang);
+  const rangMoy = rangs.length ? (rangs.reduce((a,b)=>a+b,0) / rangs.length).toFixed(1) : '-';
+  const partMoy = (res.reduce((s,r)=>s+r.partants,0) / n).toFixed(1);
+  const lignesRoi = [
+    ['1er appli en simple gagnant', roi(res,'appG')], ['1er appli en simple placé', roi(res,'appP')],
+    ['Favori PMU en simple gagnant', roi(res,'favG')], ['Favori PMU en simple placé', roi(res,'favP')],
+    ['1er appli si cote < 15 (gagnant)', roi(res.filter(r => r.argent.coteApp && r.argent.coteApp < 15),'appG')],
+    ['1er appli, cote < 5 (gagnant)', roi(res.filter(r => r.argent.coteApp && r.argent.coteApp < 5),'appG')],
+    ['1er appli, cote 5 à 15 (gagnant)', roi(res.filter(r => r.argent.coteApp >= 5 && r.argent.coteApp < 15),'appG')],
+    ['1er appli, cote ≥ 15 (gagnant)', roi(res.filter(r => r.argent.coteApp >= 15),'appG')]
+  ].concat(['FORTE','MOYENNE','FAIBLE'].map(nv => ['Confiance ' + nv + ' (gagnant)', roi(res.filter(r => r.conf === nv),'appG')]));
+  const parConf = ['FORTE','MOYENNE','FAIBLE'].map(nv => { const sub = res.filter(r => r.conf === nv), m = sub.length, pc = x => m ? Math.round(100*x/m) + ' %' : '-';
+    return { nv, m, g: pc(sub.filter(r => r.rang === 1).length), p: pc(sub.filter(r => r.premierApp.arrivee >= 1 && r.premierApp.arrivee <= 3).length), t3: pc(sub.filter(r => r.rang >= 1 && r.rang <= 3).length) }; });
+  out.innerHTML = '<div class="info"><strong>' + n + '</strong> courses testées (' + partMoy + ' partants en moyenne)</div>'
+    + '<table style="margin-top:0.5rem"><tr><th></th><th>Appli</th><th>Au hasard</th></tr>'
+    + '<tr><td>Gagnant = 1er de l\'appli</td><td class="best">' + g1 + ' (' + pct(g1) + ')</td><td>' + hasard(1) + '</td></tr>'
+    + '<tr><td>Gagnant dans le top 3</td><td class="best">' + g3 + ' (' + pct(g3) + ')</td><td>' + hasard(3) + '</td></tr>'
+    + '<tr><td>Gagnant dans le top 5</td><td class="best">' + g5 + ' (' + pct(g5) + ')</td><td>' + hasard(5) + '</td></tr>'
+    + '<tr><td>1er de l\'appli finit dans les 3</td><td class="best">' + p1 + ' (' + pct(p1) + ')</td><td></td></tr>'
+    + '<tr><td>Rang moyen du gagnant</td><td class="best">' + rangMoy + '</td><td></td></tr></table>'
+    + '<div class="info" style="margin-top:0.8rem"><strong>Rentabilité (1 € par course)</strong></div><table>' + lignesRoi.map(([t,x]) => '<tr><td>' + t + '</td><td class="best">' + fmtRoi(x) + '</td></tr>').join('') + '</table>'
+    + '<div class="info" style="margin-top:0.8rem"><strong>Par niveau de confiance</strong></div><table><tr><th>Confiance</th><th>Courses</th><th>1er gagne</th><th>1er dans les 3</th><th>Gagnant top 3</th></tr>'
+    + parConf.map(x => '<tr><td style="color:' + COUL[x.nv] + '">' + x.nv + '</td><td>' + x.m + '</td><td>' + x.g + '</td><td>' + x.p + '</td><td>' + x.t3 + '</td></tr>').join('') + '</table>'
+    + '<table style="margin-top:0.8rem"><tr><th>Date</th><th>Course</th><th>Top 3 appli</th><th>Arrivée</th><th>Rang gagnant</th></tr>'
+    + res.map(r => '<tr><td>' + r.date + '</td><td>' + r.rc + ' ' + r.hippo + '<br><span style="color:var(--mut);font-size:0.7rem">' + r.dist + 'm ' + (r.disc === 'mon' ? 'M' : 'A') + ' ' + (r.depart === 'A' ? 'auto' : 'volté') + '</span></td><td>' + r.top3App.join('-') + '<br><span style="font-size:0.7rem;color:' + COUL[r.conf] + '">' + r.conf + '</span></td><td>' + r.arrivee.join('-') + (r.argent.coteApp ? '<br><span style="font-size:0.7rem;color:var(--mut)">cote 1er appli ' + r.argent.coteApp + '</span>' : '') + '</td><td class="' + (r.rang >= 1 && r.rang <= 3 ? 'best' : '') + '">' + (r.rang || 'non classé') + '</td></tr>').join('')
+    + '</table>';
+  BILAN = 'BILAN TEST TROT · ' + n + ' courses\nREGLAGES : ' + resumeK(K) + '\nPartants moyens : ' + partMoy
+    + '\nGagnant 1er appli : ' + g1 + ' (' + pct(g1) + ', hasard ' + hasard(1) + ')\nGagnant top 3 : ' + g3 + ' (' + pct(g3) + ', hasard ' + hasard(3) + ')\nGagnant top 5 : ' + g5 + ' (' + pct(g5) + ', hasard ' + hasard(5) + ')\n1er appli dans les 3 : ' + p1 + ' (' + pct(p1) + ')\nRang moyen gagnant : ' + rangMoy
+    + '\n\nRENTABILITE (1€/course)\n' + lignesRoi.map(([t,x]) => t + ' : ' + fmtRoi(x)).join('\n')
+    + '\n\nPAR CONFIANCE\n' + parConf.map(x => x.nv + ' : ' + x.m + ' courses · 1er gagne ' + x.g + ' · 1er dans les 3 ' + x.p + ' · gagnant top3 ' + x.t3).join('\n')
+    + '\n\n' + res.map(r => r.date + ' ' + r.rc + ' ' + r.hippo + ' ' + r.dist + 'm ' + (r.disc === 'mon' ? 'M' : 'A') + ' ' + r.depart + ' · appli ' + r.top3App.join('-') + ' · arrivée ' + r.arrivee.join('-') + ' · rang gagnant ' + (r.rang || 'NC') + ' · cote1er ' + (r.argent.coteApp || '?') + ' · G ' + (r.argent.appG != null ? r.argent.appG : '?') + ' · P ' + (r.argent.appP != null ? r.argent.appP : '?') + ' · conf ' + r.conf + (r.ecartConf != null ? ' (' + r.ecartConf.toFixed(2) + ')' : '')).join('\n')
+    + '\n\n' + DIAG;
+}
+function copierBilan(){ if(!BILAN){ alert('Lance d\'abord un test.'); return; } copierTexte(BILAN, 'Bilan copié, colle-le dans le chat.'); }
+</script>
+</body>
+</html>
