@@ -95,6 +95,7 @@ tr.h{cursor:pointer;}
     <div><label>Au (14 jours max)</label><input type="date" id="testAu"></div>
     <button class="btn" id="testBtn" onclick="lancerTest()">▶ TESTER</button>
   </div>
+  <label class="chk"><input type="checkbox" id="testFrance" checked> Hippodromes français seulement</label>
   <div class="info" style="color:var(--mut)">L'appli calcule toutes les courses de plat de la période avec les coefficients ci-dessus, puis les compare à l'arrivée officielle.</div>
   <div id="testRes"></div>
   <button class="btn sec" style="margin-top:0.7rem" onclick="copierBilan()">📋 Copier le bilan</button>
@@ -364,7 +365,10 @@ async function lancerTest(){
     const [y,m,d] = iso.split('-'); const pmu = d+m+y;
     let reunions = [];
     try { reunions = await getProgramme(pmu); } catch(x){ continue; }
+    const france = document.getElementById('testFrance').checked;
     for(const reu of reunions){
+      const pays = reu.pays && (reu.pays.code || reu.pays.libelle);
+      if(france && pays && !/^FR/i.test(pays)) continue;
       for(const c of (reu.courses || []).filter(x => x.discipline === 'PLAT')){
         out.innerHTML = '<div class="info">Test en cours… ' + d + '/' + m + ' R' + reu.numOfficiel + 'C' + c.numOrdre + ' · ' + res.length + ' courses analysées</div>';
         try {
@@ -400,10 +404,11 @@ function afficherTest(res, K){
   const rangMoy = rangs.length ? (rangs.reduce((a,b)=>a+b,0) / rangs.length).toFixed(1) : '-';
   const partMoy = (res.reduce((s,r)=>s+r.partants,0) / n).toFixed(1);
   const placesTop3 = res.reduce((s,r)=>s+r.placesDansTop3,0);
+  const hasard = k => Math.round(100 * res.reduce((s,r)=>s+Math.min(1, k / r.partants),0) / n) + ' %';
   let html = '<div class="info"><strong>' + n + '</strong> courses testées (' + partMoy + ' partants en moyenne)</div>'
-    + '<table style="margin-top:0.5rem"><tr><td>Gagnant = 1er de l\'appli</td><td class="best">' + g1 + ' (' + pct(g1) + ')</td></tr>'
-    + '<tr><td>Gagnant dans le top 3 de l\'appli</td><td class="best">' + g3 + ' (' + pct(g3) + ')</td></tr>'
-    + '<tr><td>Gagnant dans le top 5 de l\'appli</td><td class="best">' + g5 + ' (' + pct(g5) + ')</td></tr>'
+    + '<table style="margin-top:0.5rem"><tr><th></th><th>Appli</th><th>Au hasard</th></tr><tr><td>Gagnant = 1er de l\'appli</td><td class="best">' + g1 + ' (' + pct(g1) + ')</td><td>' + hasard(1) + '</td></tr>'
+    + '<tr><td>Gagnant dans le top 3 de l\'appli</td><td class="best">' + g3 + ' (' + pct(g3) + ')</td><td>' + hasard(3) + '</td></tr>'
+    + '<tr><td>Gagnant dans le top 5 de l\'appli</td><td class="best">' + g5 + ' (' + pct(g5) + ')</td><td>' + hasard(5) + '</td></tr>'
     + '<tr><td>1er de l\'appli finit dans les 3</td><td class="best">' + p1 + ' (' + pct(p1) + ')</td></tr>'
     + '<tr><td>Chevaux du top 3 appli finissant dans les 3</td><td class="best">' + placesTop3 + ' sur ' + (n*3) + '</td></tr>'
     + '<tr><td>Rang moyen du gagnant dans l\'appli</td><td class="best">' + rangMoy + '</td></tr></table>'
@@ -412,7 +417,7 @@ function afficherTest(res, K){
     + '</table>';
   out.innerHTML = html;
   BILAN = 'BILAN TEST · ' + n + ' courses\nCOEFS : court ' + K.kCourt + ' · long ' + K.kLong + ' · bon ' + K.surf.BON + ' · souple ' + K.surf.SOUPLE + ' · lourd ' + K.surf.LOURD + ' · poids ' + (K.poids ? 'oui' : 'non') + ' · écart max ' + (K.ecartMax || 'aucun') + ' · classement ' + K.mode + ' · priorité surface ' + (K.memeSurf ? 'oui' : 'non')
-    + '\nGagnant 1er appli : ' + g1 + ' (' + pct(g1) + ')\nGagnant top 3 : ' + g3 + ' (' + pct(g3) + ')\nGagnant top 5 : ' + g5 + ' (' + pct(g5) + ')\n1er appli dans les 3 : ' + p1 + ' (' + pct(p1) + ')\nRang moyen gagnant : ' + rangMoy
+    + '\nPartants moyens : ' + partMoy + '\nGagnant 1er appli : ' + g1 + ' (' + pct(g1) + ', hasard ' + hasard(1) + ')\nGagnant top 3 : ' + g3 + ' (' + pct(g3) + ', hasard ' + hasard(3) + ')\nGagnant top 5 : ' + g5 + ' (' + pct(g5) + ', hasard ' + hasard(5) + ')\n1er appli dans les 3 : ' + p1 + ' (' + pct(p1) + ')\nRang moyen gagnant : ' + rangMoy
     + '\n\n' + res.map(r => r.date + ' ' + r.rc + ' ' + r.hippo + ' ' + r.dist + 'm ' + r.terrain + ' · appli ' + r.top3App.join('-') + ' · arrivée ' + r.arrivee.join('-') + ' · rang gagnant ' + (r.rang || 'NC')).join('\n');
 }
 function copierBilan(){
