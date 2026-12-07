@@ -323,7 +323,8 @@ async function calculerCourse(pmu, r, c, K, choixTerrain, avecLog){
     const moy3 = trois.length ? trois.reduce((s,x)=>s+x.tEq,0) / trois.length : null;
     if(best) best.meilleure = true;
     const src = best ? best.hippo + ' ' + best.dist + 'm ' + best.terrain + ' (' + best.date + ')' : '';
-    lignes.push({ num: p.numPmu, nom, age: p.age, poidsJour, arrivee: p.ordreArrivee || null, distLoin, best: best ? best.tEq : null, moy3, src, nbOk: ok.length, nbTot: det.length, det, score: K.mode === 'moy3' ? moy3 : (best ? best.tEq : null) });
+    const rap = p.dernierRapportDirect || p.dernierRapportReference;
+    lignes.push({ cote: rap && rap.rapport ? rap.rapport : null, num: p.numPmu, nom, age: p.age, poidsJour, arrivee: p.ordreArrivee || null, distLoin, best: best ? best.tEq : null, moy3, src, nbOk: ok.length, nbTot: det.length, det, score: K.mode === 'moy3' ? moy3 : (best ? best.tEq : null) });
     if(avecLog) log('✓ ' + p.numPmu + ' ' + nom + ' : ' + ok.length + '/' + det.length + ' courses' + (distLoin ? ' (distance éloignée)' : ''));
   }
   lignes.sort((a,b) => (a.score == null) - (b.score == null) || a.score - b.score);
@@ -350,7 +351,26 @@ async function analyser(btn, r, c){
 }
 
 /* ---------- Mode test : compare à l'arrivée réelle ---------- */
-let BILAN = '';
+let BILAN = '', DIAG_RAP = '';
+// Rapports définitifs (simple gagnant / simple placé) pour 1 €
+async function getRapports(pmu, r, c){
+  const out = { G: {}, P: {} };
+  try {
+    const j = await fetchJson('/rest/client/1/programme/' + pmu + '/R' + r + '/C' + c + '/rapports-definitifs');
+    const liste = Array.isArray(j) ? j : (j.rapportsDefinitifs || j.rapports || []);
+    if(!DIAG_RAP) DIAG_RAP = JSON.stringify(liste.find(x => /SIMPLE_GAGNANT/.test(x.typePari)) || liste[0] || j).slice(0, 400);
+    for(const t of liste){
+      const cle = /SIMPLE_GAGNANT/.test(t.typePari) ? 'G' : (/SIMPLE_PLACE/.test(t.typePari) ? 'P' : null);
+      if(!cle) continue;
+      const base = t.miseBase || 100;
+      for(const rp of (t.rapports || [])){
+        const v = rp.dividendePourUnEuro != null ? rp.dividendePourUnEuro / 100 : (rp.dividende != null ? rp.dividende / base : null);
+        String(rp.combinaison || '').split(/\D+/).filter(Boolean).forEach(n => { if(v) out[cle][+n] = v; });
+      }
+    }
+  } catch(e){}
+  return out;
+}
 async function lancerTest(){
   const s = document.getElementById('testDu').value, e = document.getElementById('testAu').value;
   if(!s || !e || s > e){ alert('Vérifie les dates du test.'); return; }
@@ -362,6 +382,7 @@ async function lancerTest(){
   const btn = document.getElementById('testBtn');
   btn.disabled = true;
   const res = [];
+  DIAG_RAP = '';
   let wake = null; try { if('wakeLock' in navigator) wake = await navigator.wakeLock.request('screen'); } catch(x){}
   for(const iso of jours){
     const [y,m,d] = iso.split('-'); const pmu = d+m+y;
@@ -380,11 +401,18 @@ async function lancerTest(){
           if(!gagnant || classes.length < 3) continue; // pas encore courue ou trop peu de données
           const rang = classes.indexOf(gagnant) + 1; // 0 = non classé par l'appli
           const top3App = classes.slice(0,3).map(l => l.num);
+          const rap = await getRapports(pmu, reu.numOfficiel, c.numOrdre);
+          const p1 = classes[0];
+          const avecCote = lignes.filter(l => l.cote);
+          const fav = avecCote.length ? avecCote.reduce((a,b) => b.cote < a.cote ? b : a) : null;
+          const gainG = l => !l ? null : (l.arrivee === 1 ? (rap.G[l.num] || l.cote || null) : 0);
+          const gainP = l => !l ? null : (l.arrivee >= 1 && l.arrivee <= 3 ? (rap.P[l.num] != null ? rap.P[l.num] : null) : 0);
+          const argent = { appG: gainG(p1), appP: gainP(p1), favG: gainG(fav), favP: gainP(fav), coteApp: p1.cote, favNum: fav ? fav.num : null, sourceDef: Object.keys(rap.G).length > 0 };
           const placesReels = lignes.filter(l => l.arrivee >= 1 && l.arrivee <= 3).length;
           const placesDansTop3 = classes.slice(0,3).filter(l => l.arrivee >= 1 && l.arrivee <= 3).length;
           const arrivee = lignes.filter(l => l.arrivee >= 1 && l.arrivee <= 5).sort((a,b) => a.arrivee - b.arrivee).map(l => l.num);
           const cf = confiance(lignes, jour.dist);
-          res.push({ conf: cf.niveau, ecartConf: cf.ecart, date: d+'/'+m, rc: 'R' + reu.numOfficiel + 'C' + c.numOrdre, hippo: jour.hippo, dist: jour.dist, terrain: jour.terrain, partants: lignes.length, rang, top3App, arrivee, placesDansTop3, premierApp: classes[0] });
+          res.push({ argent, conf: cf.niveau, ecartConf: cf.ecart, date: d+'/'+m, rc: 'R' + reu.numOfficiel + 'C' + c.numOrdre, hippo: jour.hippo, dist: jour.dist, terrain: jour.terrain, partants: lignes.length, rang, top3App, arrivee, placesDansTop3, premierApp: classes[0] });
         } catch(x){}
       }
     }
@@ -394,6 +422,13 @@ async function lancerTest(){
   afficherTest(res, K);
 }
 
+function roi(sub, cle){
+  const v = sub.map(r => r.argent && r.argent[cle]).filter(x => x != null);
+  if(!v.length) return null;
+  const retour = v.reduce((a,b) => a+b, 0);
+  return { n: v.length, retour, benef: retour - v.length, pct: Math.round(100 * (retour - v.length) / v.length) };
+}
+function fmtRoi(x){ return x ? (x.benef >= 0 ? '+' : '') + x.benef.toFixed(2) + ' € (' + (x.pct >= 0 ? '+' : '') + x.pct + ' %) sur ' + x.n + ' €' : '-'; }
 function afficherTest(res, K){
   const out = document.getElementById('testRes');
   if(!res.length){ out.innerHTML = '<div class="info">Aucune course courue avec arrivée sur cette période.</div>'; BILAN = ''; return; }
@@ -415,19 +450,33 @@ function afficherTest(res, K){
     + '<tr><td>1er de l\'appli finit dans les 3</td><td class="best">' + p1 + ' (' + pct(p1) + ')</td></tr>'
     + '<tr><td>Chevaux du top 3 appli finissant dans les 3</td><td class="best">' + placesTop3 + ' sur ' + (n*3) + '</td></tr>'
     + '<tr><td>Rang moyen du gagnant dans l\'appli</td><td class="best">' + rangMoy + '</td></tr></table>'
+    + '<div class="info" style="margin-top:0.8rem"><strong>Rentabilité (1 € par course)</strong></div><table>'
+    + '<tr><td>1er de l\'appli en simple gagnant</td><td class="best">' + fmtRoi(roi(res,'appG')) + '</td></tr>'
+    + '<tr><td>1er de l\'appli en simple placé</td><td class="best">' + fmtRoi(roi(res,'appP')) + '</td></tr>'
+    + '<tr><td>Favori PMU en simple gagnant</td><td>' + fmtRoi(roi(res,'favG')) + '</td></tr>'
+    + '<tr><td>Favori PMU en simple placé</td><td>' + fmtRoi(roi(res,'favP')) + '</td></tr>'
+    + '<tr><td>1er appli, cote &lt; 5 (gagnant)</td><td>' + fmtRoi(roi(res.filter(r => r.argent.coteApp && r.argent.coteApp < 5),'appG')) + '</td></tr>'
+    + '<tr><td>1er appli, cote 5 à 15 (gagnant)</td><td>' + fmtRoi(roi(res.filter(r => r.argent.coteApp >= 5 && r.argent.coteApp < 15),'appG')) + '</td></tr>'
+    + '<tr><td>1er appli, cote ≥ 15 (gagnant)</td><td>' + fmtRoi(roi(res.filter(r => r.argent.coteApp >= 15),'appG')) + '</td></tr>'
+    + ['FORTE','MOYENNE','FAIBLE'].map(nv => '<tr><td>Confiance ' + nv + ' (gagnant / placé)</td><td>' + fmtRoi(roi(res.filter(r => r.conf === nv),'appG')) + '<br>' + fmtRoi(roi(res.filter(r => r.conf === nv),'appP')) + '</td></tr>').join('')
+    + '</table><div class="info" style="color:var(--mut)">Rapports définitifs PMU quand disponibles (' + res.filter(r => r.argent.sourceDef).length + '/' + n + ' courses), sinon dernière cote. Le placé n\'est compté que si le rapport définitif existe.</div>'
     + '<div class="info" style="margin-top:0.8rem"><strong>Par niveau de confiance</strong></div><table><tr><th>Confiance</th><th>Courses</th><th>1er appli gagne</th><th>1er appli dans les 3</th><th>Gagnant top 3</th></tr>'
     + ['FORTE','MOYENNE','FAIBLE'].map(nv => { const sub = res.filter(r => r.conf === nv); const m = sub.length; const pc = x => m ? Math.round(100*x/m) + ' %' : '-';
         return '<tr><td style="color:' + COUL[nv] + '">' + nv + '</td><td>' + m + '</td><td>' + pc(sub.filter(r => r.rang === 1).length) + '</td><td>' + pc(sub.filter(r => r.premierApp && r.premierApp.arrivee >= 1 && r.premierApp.arrivee <= 3).length) + '</td><td>' + pc(sub.filter(r => r.rang >= 1 && r.rang <= 3).length) + '</td></tr>'; }).join('')
     + '</table>'
     + '<table style="margin-top:0.8rem"><tr><th>Date</th><th>Course</th><th>Top 3 appli</th><th>Arrivée</th><th>Rang gagnant</th></tr>'
-    + res.map(r => '<tr><td>' + r.date + '</td><td>' + r.rc + ' ' + r.hippo + '<br><span style="color:var(--mut);font-size:0.7rem">' + r.dist + 'm ' + r.terrain + '</span></td><td>' + r.top3App.join('-') + '<br><span style="font-size:0.7rem;color:' + COUL[r.conf] + '">' + r.conf + '</span></td><td>' + r.arrivee.join('-') + '</td><td class="' + (r.rang >= 1 && r.rang <= 3 ? 'best' : '') + '">' + (r.rang || 'non classé') + '</td></tr>').join('')
+    + res.map(r => '<tr><td>' + r.date + '</td><td>' + r.rc + ' ' + r.hippo + '<br><span style="color:var(--mut);font-size:0.7rem">' + r.dist + 'm ' + r.terrain + '</span></td><td>' + r.top3App.join('-') + '<br><span style="font-size:0.7rem;color:' + COUL[r.conf] + '">' + r.conf + '</span></td><td>' + r.arrivee.join('-') + (r.argent.coteApp ? '<br><span style="font-size:0.7rem;color:var(--mut)">cote 1er appli ' + r.argent.coteApp + '</span>' : '') + '</td><td class="' + (r.rang >= 1 && r.rang <= 3 ? 'best' : '') + '">' + (r.rang || 'non classé') + '</td></tr>').join('')
     + '</table>';
   out.innerHTML = html;
   BILAN = 'BILAN TEST · ' + n + ' courses\nCOEFS : court ' + K.kCourt + ' · long ' + K.kLong + ' · bon ' + K.surf.BON + ' · souple ' + K.surf.SOUPLE + ' · lourd ' + K.surf.LOURD + ' · poids ' + (K.poids ? 'oui' : 'non') + ' · écart max ' + (K.ecartMax || 'aucun') + ' · classement ' + K.mode + ' · priorité surface ' + (K.memeSurf ? 'oui' : 'non')
     + '\nPartants moyens : ' + partMoy + '\nGagnant 1er appli : ' + g1 + ' (' + pct(g1) + ', hasard ' + hasard(1) + ')\nGagnant top 3 : ' + g3 + ' (' + pct(g3) + ', hasard ' + hasard(3) + ')\nGagnant top 5 : ' + g5 + ' (' + pct(g5) + ', hasard ' + hasard(5) + ')\n1er appli dans les 3 : ' + p1 + ' (' + pct(p1) + ')\nRang moyen gagnant : ' + rangMoy
+    + '\n\nRENTABILITE (1€/course)\n1er appli gagnant : ' + fmtRoi(roi(res,'appG')) + '\n1er appli placé : ' + fmtRoi(roi(res,'appP')) + '\nFavori gagnant : ' + fmtRoi(roi(res,'favG')) + '\nFavori placé : ' + fmtRoi(roi(res,'favP'))
+    + '\nCote <5 : ' + fmtRoi(roi(res.filter(r => r.argent.coteApp && r.argent.coteApp < 5),'appG')) + '\nCote 5-15 : ' + fmtRoi(roi(res.filter(r => r.argent.coteApp >= 5 && r.argent.coteApp < 15),'appG')) + '\nCote >=15 : ' + fmtRoi(roi(res.filter(r => r.argent.coteApp >= 15),'appG'))
+    + ['FORTE','MOYENNE','FAIBLE'].map(nv => '\nConf ' + nv + ' : G ' + fmtRoi(roi(res.filter(r => r.conf === nv),'appG')) + ' · P ' + fmtRoi(roi(res.filter(r => r.conf === nv),'appP'))).join('')
+    + '\nRapports définitifs : ' + res.filter(r => r.argent.sourceDef).length + '/' + n + '\nEx. rapport : ' + DIAG_RAP
     + '\n\nPAR CONFIANCE' + ['FORTE','MOYENNE','FAIBLE'].map(nv => { const sub = res.filter(r => r.conf === nv); const m = sub.length; const pc = x => m ? Math.round(100*x/m) + '%' : '-';
         return '\n' + nv + ' : ' + m + ' courses · 1er gagne ' + pc(sub.filter(r => r.rang === 1).length) + ' · 1er dans les 3 ' + pc(sub.filter(r => r.premierApp && r.premierApp.arrivee >= 1 && r.premierApp.arrivee <= 3).length) + ' · gagnant top3 ' + pc(sub.filter(r => r.rang >= 1 && r.rang <= 3).length); }).join('')
-    + '\n\n' + res.map(r => r.date + ' ' + r.rc + ' ' + r.hippo + ' ' + r.dist + 'm ' + r.terrain + ' · appli ' + r.top3App.join('-') + ' · arrivée ' + r.arrivee.join('-') + ' · rang gagnant ' + (r.rang || 'NC') + ' · conf ' + r.conf + (r.ecartConf != null ? ' (' + r.ecartConf.toFixed(2) + ')' : '')).join('\n');
+    + '\n\n' + res.map(r => r.date + ' ' + r.rc + ' ' + r.hippo + ' ' + r.dist + 'm ' + r.terrain + ' · appli ' + r.top3App.join('-') + ' · arrivée ' + r.arrivee.join('-') + ' · rang gagnant ' + (r.rang || 'NC') + ' · cote1er ' + (r.argent.coteApp || '?') + ' · G ' + (r.argent.appG != null ? r.argent.appG : '?') + ' · P ' + (r.argent.appP != null ? r.argent.appP : '?') + ' · conf ' + r.conf + (r.ecartConf != null ? ' (' + r.ecartConf.toFixed(2) + ')' : '')).join('\n');
 }
 function copierBilan(){
   if(!BILAN){ alert('Lance d\'abord un test.'); return; }
