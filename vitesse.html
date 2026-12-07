@@ -87,10 +87,23 @@ tr.h{cursor:pointer;}
   <div id="log"></div>
   <button class="btn sec" style="margin-top:0.7rem" onclick="copierDiag()">📋 Copier le diagnostic</button>
 </div>
+
+<div class="section">
+  <h2>4 · MODE TEST (courses déjà courues)</h2>
+  <div class="row">
+    <div><label>Du</label><input type="date" id="testDu"></div>
+    <div><label>Au (14 jours max)</label><input type="date" id="testAu"></div>
+    <button class="btn" id="testBtn" onclick="lancerTest()">▶ TESTER</button>
+  </div>
+  <div class="info" style="color:var(--mut)">L'appli calcule toutes les courses de plat de la période avec les coefficients ci-dessus, puis les compare à l'arrivée officielle.</div>
+  <div id="testRes"></div>
+  <button class="btn sec" style="margin-top:0.7rem" onclick="copierBilan()">📋 Copier le bilan</button>
+</div>
 </div>
 
 <script>
 document.getElementById('date').valueAsDate = new Date();
+{ const h = new Date(Date.now() - 86400000); document.getElementById('testDu').valueAsDate = h; document.getElementById('testAu').valueAsDate = h; }
 
 /* ---------- Réglages enregistrés ---------- */
 const CHAMPS = ['kCourt','kLong','kBon','kSouple','kLourd','terrainJour','nbMax','avecPoids','ecartMax','mode','memeSurf'];
@@ -227,32 +240,19 @@ async function getPerformances(pmuDate, r, c){
 /* ---------- Calcul ---------- */
 let DERNIER = [], JOUR = null;
 
-async function analyser(btn, r, c){
-  document.querySelectorAll('.cbtn').forEach(b => b.classList.remove('on'));
-  btn.classList.add('on');
-  const K = coefs();
-  const { pmu } = dateInput();
-  document.getElementById('resSec').style.display = 'block';
-  document.getElementById('res').innerHTML = '<div class="info">Calcul en cours…</div>';
-  document.getElementById('log').textContent = '';
-  document.getElementById('resTitre').textContent = '3 · CLASSEMENT R' + r + 'C' + c;
-
-  // Course du jour : distance + terrain détectés automatiquement
+// Calcule le classement d'une course (utilisé par l'analyse et par le mode test)
+async function calculerCourse(pmu, r, c, K, choixTerrain, avecLog){
   const reu = (await getProgramme(pmu)).find(x => x.numOfficiel === r);
   const cj = reu && (reu.courses || []).find(x => x.numOrdre === c);
-  if(!cj){ document.getElementById('res').innerHTML = '<div class="info">Course introuvable.</div>'; return; }
-  const choix = document.getElementById('terrainJour').value;
+  if(!cj) throw new Error('course introuvable');
   const terrainPmu = groupeTerrain(resolveTerrain(cj));
-  const terrainJ = choix !== 'AUTO' ? choix : (terrainPmu || 'BON');
-  JOUR = { hippo: resolveHippo(reu.hippodrome && reu.hippodrome.libelleCourt), dist: cj.distance, terrain: terrainJ };
-  document.getElementById('jour').innerHTML = '<div class="jour">Course du jour : <b>' + JOUR.hippo + ' · ' + JOUR.dist + ' m · ' + (terrainJ === 'PSF' ? 'PSF' : 'herbe ' + terrainJ.toLowerCase()) + '</b>' + (choix === 'AUTO' && !terrainPmu ? ' (terrain inconnu, herbe bonne par défaut)' : '') + '</div>';
+  const terrainJ = choixTerrain !== 'AUTO' ? choixTerrain : (terrainPmu || 'BON');
+  const jour = { hippo: resolveHippo(reu.hippodrome && reu.hippodrome.libelleCourt), dist: cj.distance, terrain: terrainJ, terrainInconnu: choixTerrain === 'AUTO' && !terrainPmu };
 
-  let partants = [];
-  try { partants = (await fetchJson('/rest/client/7/programme/' + pmu + '/R' + r + '/C' + c + '/participants')).participants || []; }
-  catch(e){ document.getElementById('res').innerHTML = '<div class="info">Erreur partants : ' + e.message + '</div>'; return; }
+  let partants = (await fetchJson('/rest/client/7/programme/' + pmu + '/R' + r + '/C' + c + '/participants')).participants || [];
   partants = partants.filter(p => !/NON_PARTANT/i.test(p.statut || ''));
   const perfs = await getPerformances(pmu, r, c);
-  log(partants.length + ' partants · performances pour ' + perfs.length + ' chevaux');
+  if(avecLog) log(partants.length + ' partants · performances pour ' + perfs.length + ' chevaux');
 
   const lignes = [];
   for(const p of partants){
@@ -272,14 +272,12 @@ async function analyser(btn, r, c){
         const place = placeDe(lui);
         if(!place){ L.ko = 'non classé'; continue; }
         L.place = place;
-        if(K.ecartMax > 0 && Math.abs(cc.distance - JOUR.dist) > K.ecartMax){ L.ko = 'distance trop éloignée (' + cc.distance + ' m)'; continue; }
-        // Terrain de cette course
+        L.loin = K.ecartMax > 0 && Math.abs(cc.distance - jour.dist) > K.ecartMax;
         let terrain = groupeTerrain(cc.etatTerrain || (cc.penetrometre && cc.penetrometre.intitule) || '');
         let prog = null;
         if(!terrain){ prog = await retrouverCourse(cc.date, hippoRaw, cc.distance, cc.nomPrix); terrain = prog ? groupeTerrain(resolveTerrain(prog)) : null; }
         if(!terrain){ L.ko = 'terrain inconnu'; continue; }
         L.terrain = terrain;
-        // Temps du cheval : réduction kilométrique PMU, sinon gagnant + longueurs
         const tWin = toSeconds(cc.tempsDuPremier) || (prog && toSeconds(prog.dureeCourse));
         let t = null;
         const rk = toSeconds(lui.reductionKilometrique);
@@ -291,35 +289,137 @@ async function analyser(btn, r, c){
         }
         if(!t){ L.ko = 'pas de temps'; continue; }
         L.t = t;
-        // 1) Allure au km
-        let allure = t / (cc.distance / 1000);
+        const allure = t / (cc.distance / 1000);
         L.allure = allure;
-        // 2) Surface : on ramène au terrain du jour
-        const dSurf = K.surf[JOUR.terrain] - K.surf[terrain];
-        // 3) Distance : on ramène à la distance du jour
-        const dDist = penaliteDist(JOUR.dist, K) - penaliteDist(cc.distance, K);
-        // 4) Poids (optionnel) : ramené au poids porté aujourd'hui
+        const dSurf = K.surf[jour.terrain] - K.surf[terrain];
+        const dDist = penaliteDist(jour.dist, K) - penaliteDist(cc.distance, K);
         const poids = toKg(lui.poidsJockey) || toKg(lui.handicapPoids);
         L.poids = poids;
         const dPoids = (K.poids && poids && poidsJour) ? 0.125 * (poidsJour - poids) : 0;
         L.dSurf = dSurf; L.dDist = dDist; L.dPoids = dPoids;
         L.allureEq = allure + dSurf + dDist + dPoids;
-        L.tEq = L.allureEq * JOUR.dist / 1000;
+        L.tEq = L.allureEq * jour.dist / 1000;
       } catch(e){ L.ko = 'erreur : ' + e.message; }
     }
-    const surfJ = x => (x.terrain === 'PSF') === (JOUR.terrain === 'PSF');
     let ok = det.filter(x => x.tEq != null);
+    // Écart de distance : si aucune course dans l'écart, on garde quand même les plus proches
+    let distLoin = false;
+    if(K.ecartMax > 0){
+      const dedans = ok.filter(x => !x.loin);
+      if(dedans.length){ ok.filter(x => x.loin).forEach(x => { x.ko = 'distance trop éloignée (' + x.dist + ' m)'; }); ok = dedans; }
+      else if(ok.length){
+        const plusProche = Math.min(...ok.map(x => Math.abs(x.dist - jour.dist)));
+        ok.filter(x => Math.abs(x.dist - jour.dist) > plusProche + 100).forEach(x => { x.ko = 'distance trop éloignée (' + x.dist + ' m)'; });
+        ok = ok.filter(x => Math.abs(x.dist - jour.dist) <= plusProche + 100);
+        distLoin = true;
+      }
+    }
+    const surfJ = x => (x.terrain === 'PSF') === (jour.terrain === 'PSF');
     if(K.memeSurf && ok.some(surfJ)){ ok.filter(x => !surfJ(x)).forEach(x => x.horsSurf = true); ok = ok.filter(surfJ); }
+    ok.forEach(x => { if(!x.ko) x.retenue = true; });
     const best = ok.length ? ok.reduce((a,b) => b.tEq < a.tEq ? b : a) : null;
     const trois = [...ok].sort((a,b) => a.tEq - b.tEq).slice(0, 3);
     const moy3 = trois.length ? trois.reduce((s,x)=>s+x.tEq,0) / trois.length : null;
     if(best) best.meilleure = true;
     const src = best ? best.hippo + ' ' + best.dist + 'm ' + best.terrain + ' (' + best.date + ')' : '';
-    lignes.push({ num: p.numPmu, nom, age: p.age, poidsJour, best: best ? best.tEq : null, moy3, src, nbOk: ok.length, nbTot: det.length, det, score: K.mode === 'moy3' ? moy3 : (best ? best.tEq : null) });
-    log('✓ ' + p.numPmu + ' ' + nom + ' : ' + ok.length + '/' + det.length + ' courses');
+    lignes.push({ num: p.numPmu, nom, age: p.age, poidsJour, arrivee: p.ordreArrivee || null, distLoin, best: best ? best.tEq : null, moy3, src, nbOk: ok.length, nbTot: det.length, det, score: K.mode === 'moy3' ? moy3 : (best ? best.tEq : null) });
+    if(avecLog) log('✓ ' + p.numPmu + ' ' + nom + ' : ' + ok.length + '/' + det.length + ' courses' + (distLoin ? ' (distance éloignée)' : ''));
   }
   lignes.sort((a,b) => (a.score == null) - (b.score == null) || a.score - b.score);
-  afficher(lignes);
+  return { jour, lignes };
+}
+
+async function analyser(btn, r, c){
+  document.querySelectorAll('.cbtn').forEach(b => b.classList.remove('on'));
+  btn.classList.add('on');
+  const K = coefs();
+  const { pmu } = dateInput();
+  document.getElementById('resSec').style.display = 'block';
+  document.getElementById('res').innerHTML = '<div class="info">Calcul en cours…</div>';
+  document.getElementById('log').textContent = '';
+  document.getElementById('resTitre').textContent = '3 · CLASSEMENT R' + r + 'C' + c;
+  try {
+    const { jour, lignes } = await calculerCourse(pmu, r, c, K, document.getElementById('terrainJour').value, true);
+    JOUR = jour;
+    document.getElementById('jour').innerHTML = '<div class="jour">Course du jour : <b>' + jour.hippo + ' · ' + jour.dist + ' m · ' + (jour.terrain === 'PSF' ? 'PSF' : 'herbe ' + jour.terrain.toLowerCase()) + '</b>' + (jour.terrainInconnu ? ' (terrain inconnu, herbe bonne par défaut)' : '') + '</div>';
+    afficher(lignes);
+  } catch(e){ document.getElementById('res').innerHTML = '<div class="info">Erreur : ' + e.message + '</div>'; }
+}
+
+/* ---------- Mode test : compare à l'arrivée réelle ---------- */
+let BILAN = '';
+async function lancerTest(){
+  const s = document.getElementById('testDu').value, e = document.getElementById('testAu').value;
+  if(!s || !e || s > e){ alert('Vérifie les dates du test.'); return; }
+  const jours = [];
+  for(let d = new Date(s + 'T12:00:00Z'); d <= new Date(e + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + 1)) jours.push(d.toISOString().slice(0,10));
+  if(jours.length > 14){ alert('14 jours maximum par test.'); return; }
+  const K = coefs();
+  const out = document.getElementById('testRes');
+  const btn = document.getElementById('testBtn');
+  btn.disabled = true;
+  const res = [];
+  let wake = null; try { if('wakeLock' in navigator) wake = await navigator.wakeLock.request('screen'); } catch(x){}
+  for(const iso of jours){
+    const [y,m,d] = iso.split('-'); const pmu = d+m+y;
+    let reunions = [];
+    try { reunions = await getProgramme(pmu); } catch(x){ continue; }
+    for(const reu of reunions){
+      for(const c of (reu.courses || []).filter(x => x.discipline === 'PLAT')){
+        out.innerHTML = '<div class="info">Test en cours… ' + d + '/' + m + ' R' + reu.numOfficiel + 'C' + c.numOrdre + ' · ' + res.length + ' courses analysées</div>';
+        try {
+          const { jour, lignes } = await calculerCourse(pmu, reu.numOfficiel, c.numOrdre, K, 'AUTO', false);
+          const classes = lignes.filter(l => l.score != null);
+          const gagnant = lignes.find(l => l.arrivee === 1);
+          if(!gagnant || classes.length < 3) continue; // pas encore courue ou trop peu de données
+          const rang = classes.indexOf(gagnant) + 1; // 0 = non classé par l'appli
+          const top3App = classes.slice(0,3).map(l => l.num);
+          const placesReels = lignes.filter(l => l.arrivee >= 1 && l.arrivee <= 3).length;
+          const placesDansTop3 = classes.slice(0,3).filter(l => l.arrivee >= 1 && l.arrivee <= 3).length;
+          const arrivee = lignes.filter(l => l.arrivee >= 1 && l.arrivee <= 5).sort((a,b) => a.arrivee - b.arrivee).map(l => l.num);
+          res.push({ date: d+'/'+m, rc: 'R' + reu.numOfficiel + 'C' + c.numOrdre, hippo: jour.hippo, dist: jour.dist, terrain: jour.terrain, partants: lignes.length, rang, top3App, arrivee, placesDansTop3, premierApp: classes[0] });
+        } catch(x){}
+      }
+    }
+  }
+  if(wake){ try { await wake.release(); } catch(x){} }
+  btn.disabled = false;
+  afficherTest(res, K);
+}
+
+function afficherTest(res, K){
+  const out = document.getElementById('testRes');
+  if(!res.length){ out.innerHTML = '<div class="info">Aucune course courue avec arrivée sur cette période.</div>'; BILAN = ''; return; }
+  const n = res.length;
+  const pct = x => Math.round(100 * x / n) + ' %';
+  const g1 = res.filter(r => r.rang === 1).length;
+  const g3 = res.filter(r => r.rang >= 1 && r.rang <= 3).length;
+  const g5 = res.filter(r => r.rang >= 1 && r.rang <= 5).length;
+  const p1 = res.filter(r => r.premierApp && r.premierApp.arrivee >= 1 && r.premierApp.arrivee <= 3).length;
+  const rangs = res.filter(r => r.rang >= 1).map(r => r.rang);
+  const rangMoy = rangs.length ? (rangs.reduce((a,b)=>a+b,0) / rangs.length).toFixed(1) : '-';
+  const partMoy = (res.reduce((s,r)=>s+r.partants,0) / n).toFixed(1);
+  const placesTop3 = res.reduce((s,r)=>s+r.placesDansTop3,0);
+  let html = '<div class="info"><strong>' + n + '</strong> courses testées (' + partMoy + ' partants en moyenne)</div>'
+    + '<table style="margin-top:0.5rem"><tr><td>Gagnant = 1er de l\'appli</td><td class="best">' + g1 + ' (' + pct(g1) + ')</td></tr>'
+    + '<tr><td>Gagnant dans le top 3 de l\'appli</td><td class="best">' + g3 + ' (' + pct(g3) + ')</td></tr>'
+    + '<tr><td>Gagnant dans le top 5 de l\'appli</td><td class="best">' + g5 + ' (' + pct(g5) + ')</td></tr>'
+    + '<tr><td>1er de l\'appli finit dans les 3</td><td class="best">' + p1 + ' (' + pct(p1) + ')</td></tr>'
+    + '<tr><td>Chevaux du top 3 appli finissant dans les 3</td><td class="best">' + placesTop3 + ' sur ' + (n*3) + '</td></tr>'
+    + '<tr><td>Rang moyen du gagnant dans l\'appli</td><td class="best">' + rangMoy + '</td></tr></table>'
+    + '<table style="margin-top:0.8rem"><tr><th>Date</th><th>Course</th><th>Top 3 appli</th><th>Arrivée</th><th>Rang gagnant</th></tr>'
+    + res.map(r => '<tr><td>' + r.date + '</td><td>' + r.rc + ' ' + r.hippo + '<br><span style="color:var(--mut);font-size:0.7rem">' + r.dist + 'm ' + r.terrain + '</span></td><td>' + r.top3App.join('-') + '</td><td>' + r.arrivee.join('-') + '</td><td class="' + (r.rang >= 1 && r.rang <= 3 ? 'best' : '') + '">' + (r.rang || 'non classé') + '</td></tr>').join('')
+    + '</table>';
+  out.innerHTML = html;
+  BILAN = 'BILAN TEST · ' + n + ' courses\nCOEFS : court ' + K.kCourt + ' · long ' + K.kLong + ' · bon ' + K.surf.BON + ' · souple ' + K.surf.SOUPLE + ' · lourd ' + K.surf.LOURD + ' · poids ' + (K.poids ? 'oui' : 'non') + ' · écart max ' + (K.ecartMax || 'aucun') + ' · classement ' + K.mode + ' · priorité surface ' + (K.memeSurf ? 'oui' : 'non')
+    + '\nGagnant 1er appli : ' + g1 + ' (' + pct(g1) + ')\nGagnant top 3 : ' + g3 + ' (' + pct(g3) + ')\nGagnant top 5 : ' + g5 + ' (' + pct(g5) + ')\n1er appli dans les 3 : ' + p1 + ' (' + pct(p1) + ')\nRang moyen gagnant : ' + rangMoy
+    + '\n\n' + res.map(r => r.date + ' ' + r.rc + ' ' + r.hippo + ' ' + r.dist + 'm ' + r.terrain + ' · appli ' + r.top3App.join('-') + ' · arrivée ' + r.arrivee.join('-') + ' · rang gagnant ' + (r.rang || 'NC')).join('\n');
+}
+function copierBilan(){
+  if(!BILAN){ alert('Lance d\'abord un test.'); return; }
+  const fin = () => alert('Bilan copié, colle-le dans le chat.');
+  if(navigator.clipboard) navigator.clipboard.writeText(BILAN).then(fin, () => prompt('Copie ce texte :', BILAN));
+  else prompt('Copie ce texte :', BILAN);
 }
 
 function afficher(lignes){
@@ -331,8 +431,8 @@ function afficher(lignes){
     const rk = l.score != null ? ++rang : '-';
     const ecart = l.score != null && tete ? '+' + (l.score - tete.score).toFixed(2) : '-';
     html += '<tr class="h" onclick="toggle(' + i + ')"><td class="rk">' + rk + '</td><td>' + l.num + '</td><td>' + l.nom + '<br><span style="color:var(--mut);font-size:0.7rem">' + (l.age ?? '?') + ' ans</span></td><td>' + (l.poidsJour ?? '-') + '</td><td class="best">' + fmtTemps(l.best) + '</td><td>' + ecart + '</td><td>' + fmtTemps(l.moy3) + '</td><td>' + l.nbOk + '/' + l.nbTot + '</td></tr>';
-    html += '<tr class="det" id="d' + i + '"><td colspan="8">' + (l.det.length ? l.det.map(d => d.tEq != null
-      ? '<div>' + (d.meilleure ? '★ ' : '') + d.date + ' · ' + d.hippo + ' ' + d.dist + 'm ' + (d.terrain === 'PSF' ? 'PSF' : 'herbe ' + d.terrain.toLowerCase()) + ' · ' + d.place + 'e' + (d.horsSurf ? ' (non retenue : autre surface)' : '') + ' · ' + (d.estime ? '~' : '') + fmtTemps(d.t) + ' (' + fmtAllure(d.allure) + ')'
+    html += '<tr class="det" id="d' + i + '"><td colspan="8">' + (l.det.length ? l.det.map(d => d.tEq != null && !d.ko
+      ? '<div>' + (d.meilleure ? '★ ' : '') + d.date + ' · ' + d.hippo + ' ' + d.dist + 'm ' + (d.terrain === 'PSF' ? 'PSF' : 'herbe ' + d.terrain.toLowerCase()) + ' · ' + d.place + 'e' + (d.loin && d.retenue ? ' (distance éloignée)' : '') + (d.horsSurf ? ' (non retenue : autre surface)' : '') + ' · ' + (d.estime ? '~' : '') + fmtTemps(d.t) + ' (' + fmtAllure(d.allure) + ')'
         + ' → surface ' + sg(d.dSurf) + ' · distance ' + sg(d.dDist) + (d.dPoids ? ' · poids ' + sg(d.dPoids) : '') + ' → <b>' + fmtAllure(d.allureEq) + ' = ' + fmtTemps(d.tEq) + '</b></div>'
       : '<div class="ko">' + d.date + ' · ' + d.hippo + ' ' + (d.dist || '') + 'm · ✗ ' + d.ko + '</div>'
     ).join('') : '<div class="ko">Aucune course passée en plat.</div>') + '</td></tr>';
