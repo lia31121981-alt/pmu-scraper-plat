@@ -71,6 +71,10 @@ tr.h{cursor:pointer;}
     <div><label>Terrain du jour</label><select id="terrainJour"><option value="AUTO">Automatique (PMU)</option><option value="PSF">PSF</option><option value="BON">Herbe bonne</option><option value="SOUPLE">Herbe souple</option><option value="LOURD">Herbe lourde</option></select></div>
     <div><label>Courses étudiées par cheval (0 = toutes)</label><input type="number" id="nbMax" value="0" min="0"></div>
   </div>
+  <div class="row" style="margin-top:0.6rem">
+    <div><label>Écart de distance max avec le jour (m, 0 = aucun)</label><input type="number" id="ecartMax" value="0" min="0" step="100"></div>
+    <div><label>Classer par</label><select id="mode"><option value="best">Meilleur temps équivalent</option><option value="moy3">Moyenne des 3 meilleurs</option></select></div>
+  </div>
   <label class="chk"><input type="checkbox" id="avecPoids" checked> Corriger aussi le poids (0,2 s par kg sur 1600 m, ramené au poids du jour)</label>
   <button class="btn sec" style="margin-top:0.7rem" onclick="resetCoef()">Remettre les valeurs de départ</button>
 </div>
@@ -88,8 +92,8 @@ tr.h{cursor:pointer;}
 document.getElementById('date').valueAsDate = new Date();
 
 /* ---------- Réglages enregistrés ---------- */
-const CHAMPS = ['kCourt','kLong','kBon','kSouple','kLourd','terrainJour','nbMax','avecPoids'];
-const DEFAUTS = { kCourt: '0.4', kLong: '0.25', kBon: '0', kSouple: '1.5', kLourd: '3', terrainJour: 'AUTO', nbMax: '0', avecPoids: true };
+const CHAMPS = ['kCourt','kLong','kBon','kSouple','kLourd','terrainJour','nbMax','avecPoids','ecartMax','mode'];
+const DEFAUTS = { kCourt: '0.4', kLong: '0.25', kBon: '0', kSouple: '1.5', kLourd: '3', terrainJour: 'AUTO', nbMax: '0', avecPoids: true, ecartMax: '0', mode: 'best' };
 function sauver(){ try { const o = {}; CHAMPS.forEach(k => { const el = document.getElementById(k); o[k] = el.type === 'checkbox' ? el.checked : el.value; }); localStorage.setItem('vitessePlat', JSON.stringify(o)); } catch(e){} }
 function appliquer(o){ CHAMPS.forEach(k => { const el = document.getElementById(k); if(o[k] == null) return; if(el.type === 'checkbox') el.checked = o[k]; else el.value = o[k]; }); }
 try { const o = JSON.parse(localStorage.getItem('vitessePlat') || 'null'); if(o) appliquer(o); } catch(e){}
@@ -163,7 +167,9 @@ function coefs(){
     kCourt: isNaN(n('kCourt')) ? 0.4 : n('kCourt'), kLong: isNaN(n('kLong')) ? 0.25 : n('kLong'),
     surf: { PSF: 0, BON: isNaN(n('kBon')) ? 0 : n('kBon'), SOUPLE: isNaN(n('kSouple')) ? 1.5 : n('kSouple'), LOURD: isNaN(n('kLourd')) ? 3 : n('kLourd') },
     nbMax: parseInt(document.getElementById('nbMax').value) || 0,
-    poids: document.getElementById('avecPoids').checked
+    poids: document.getElementById('avecPoids').checked,
+    ecartMax: parseInt(document.getElementById('ecartMax').value) || 0,
+    mode: document.getElementById('mode').value
   };
 }
 // Ralentissement cumulé de l'allure (s/km) par rapport à 1000 m
@@ -264,6 +270,7 @@ async function analyser(btn, r, c){
         const place = placeDe(lui);
         if(!place){ L.ko = 'non classé'; continue; }
         L.place = place;
+        if(K.ecartMax > 0 && Math.abs(cc.distance - JOUR.dist) > K.ecartMax){ L.ko = 'distance trop éloignée (' + cc.distance + ' m)'; continue; }
         // Terrain de cette course
         let terrain = groupeTerrain(cc.etatTerrain || (cc.penetrometre && cc.penetrometre.intitule) || '');
         let prog = null;
@@ -303,21 +310,22 @@ async function analyser(btn, r, c){
     const trois = [...ok].sort((a,b) => a.tEq - b.tEq).slice(0, 3);
     const moy3 = trois.length ? trois.reduce((s,x)=>s+x.tEq,0) / trois.length : null;
     if(best) best.meilleure = true;
-    lignes.push({ num: p.numPmu, nom, age: p.age, poidsJour, best: best ? best.tEq : null, moy3, nbOk: ok.length, nbTot: det.length, det });
+    const src = best ? best.hippo + ' ' + best.dist + 'm ' + best.terrain + ' (' + best.date + ')' : '';
+    lignes.push({ num: p.numPmu, nom, age: p.age, poidsJour, best: best ? best.tEq : null, moy3, src, nbOk: ok.length, nbTot: det.length, det, score: K.mode === 'moy3' ? moy3 : (best ? best.tEq : null) });
     log('✓ ' + p.numPmu + ' ' + nom + ' : ' + ok.length + '/' + det.length + ' courses');
   }
-  lignes.sort((a,b) => (a.best == null) - (b.best == null) || a.best - b.best);
+  lignes.sort((a,b) => (a.score == null) - (b.score == null) || a.score - b.score);
   afficher(lignes);
 }
 
 function afficher(lignes){
   DERNIER = lignes;
-  const tete = lignes.find(l => l.best != null);
+  const tete = lignes.find(l => l.score != null);
   let rang = 0;
   let html = '<table><tr><th>#</th><th>N°</th><th>Cheval</th><th>Poids</th><th>Meilleur temps équiv.</th><th>Écart</th><th>Moy. 3 meill.</th><th>C.</th></tr>';
   lignes.forEach((l, i) => {
-    const rk = l.best != null ? ++rang : '-';
-    const ecart = l.best != null && tete ? '+' + (l.best - tete.best).toFixed(2) : '-';
+    const rk = l.score != null ? ++rang : '-';
+    const ecart = l.score != null && tete ? '+' + (l.score - tete.score).toFixed(2) : '-';
     html += '<tr class="h" onclick="toggle(' + i + ')"><td class="rk">' + rk + '</td><td>' + l.num + '</td><td>' + l.nom + '<br><span style="color:var(--mut);font-size:0.7rem">' + (l.age ?? '?') + ' ans</span></td><td>' + (l.poidsJour ?? '-') + '</td><td class="best">' + fmtTemps(l.best) + '</td><td>' + ecart + '</td><td>' + fmtTemps(l.moy3) + '</td><td>' + l.nbOk + '/' + l.nbTot + '</td></tr>';
     html += '<tr class="det" id="d' + i + '"><td colspan="8">' + (l.det.length ? l.det.map(d => d.tEq != null
       ? '<div>' + (d.meilleure ? '★ ' : '') + d.date + ' · ' + d.hippo + ' ' + d.dist + 'm ' + (d.terrain === 'PSF' ? 'PSF' : 'herbe ' + d.terrain.toLowerCase()) + ' · ' + d.place + 'e · ' + (d.estime ? '~' : '') + fmtTemps(d.t) + ' (' + fmtAllure(d.allure) + ')'
@@ -325,7 +333,7 @@ function afficher(lignes){
       : '<div class="ko">' + d.date + ' · ' + d.hippo + ' ' + (d.dist || '') + 'm · ✗ ' + d.ko + '</div>'
     ).join('') : '<div class="ko">Aucune course passée en plat.</div>') + '</td></tr>';
   });
-  html += '</table><div class="info" style="color:var(--mut)">Chaque course passée est ramenée à la distance et au terrain du jour (et au poids du jour si coché). Classement sur le meilleur temps équivalent. Touche un cheval pour le détail ; ★ = sa meilleure course.</div>';
+  html += '</table><div class="info" style="color:var(--mut)">Chaque course passée est ramenée à la distance et au terrain du jour (et au poids du jour si coché). Classement selon le réglage « Classer par » ; l\'écart est calculé sur ce même critère. Touche un cheval pour le détail ; ★ = sa meilleure course.</div>';
   document.getElementById('res').innerHTML = html;
 }
 function sg(x){ return (x >= 0 ? '+' : '') + x.toFixed(2) + ' s/km'; }
@@ -334,8 +342,8 @@ function copierDiag(){
   let rg = 0;
   const K = coefs();
   const t = 'COURSE : ' + (JOUR ? JOUR.hippo + ' ' + JOUR.dist + 'm ' + JOUR.terrain : '?')
-    + '\nCOEFS : court ' + K.kCourt + ' · long ' + K.kLong + ' · bon ' + K.surf.BON + ' · souple ' + K.surf.SOUPLE + ' · lourd ' + K.surf.LOURD + ' · poids ' + (K.poids ? 'oui' : 'non')
-    + '\n\nCLASSEMENT\n' + DERNIER.map(l => (l.best != null ? ++rg : '-') + '. n°' + l.num + ' ' + l.nom + ' : ' + fmtTemps(l.best) + ' · moy3 ' + fmtTemps(l.moy3) + ' · ' + l.nbOk + '/' + l.nbTot).join('\n')
+    + '\nCOEFS : court ' + K.kCourt + ' · long ' + K.kLong + ' · bon ' + K.surf.BON + ' · souple ' + K.surf.SOUPLE + ' · lourd ' + K.surf.LOURD + ' · poids ' + (K.poids ? 'oui' : 'non') + ' · écart max ' + (K.ecartMax || 'aucun') + ' · classement ' + K.mode
+    + '\n\nCLASSEMENT\n' + DERNIER.map(l => (l.score != null ? ++rg : '-') + '. n°' + l.num + ' ' + l.nom + ' : ' + fmtTemps(l.best) + ' [' + l.src + '] · moy3 ' + fmtTemps(l.moy3) + ' · ' + l.nbOk + '/' + l.nbTot).join('\n')
     + '\n\n' + document.getElementById('log').textContent;
   const fin = () => alert('Diagnostic copié, colle-le dans le chat.');
   if(navigator.clipboard) navigator.clipboard.writeText(t).then(fin, () => prompt('Copie ce texte :', t));
