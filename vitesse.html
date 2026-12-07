@@ -459,7 +459,7 @@ function confiance(lignes, dist){
   const cl = lignes.filter(l => l.score != null);
   if(cl.length < 2) return { ecart: null, niveau: 'FAIBLE' };
   const ecart = (cl[1].score - cl[0].score) / dist * 1000;
-  const niveau = (ecart >= 0.8 && cl[0].nbOk >= 2) ? 'FORTE' : (ecart >= 0.3 ? 'MOYENNE' : 'FAIBLE');
+  const niveau = ecart >= 0.8 ? 'FORTE' : (ecart >= 0.3 ? 'MOYENNE' : 'FAIBLE');
   return { ecart, niveau };
 }
 const COUL = { FORTE: 'var(--grn)', MOYENNE: 'var(--acc)', FAIBLE: 'var(--red)' };
