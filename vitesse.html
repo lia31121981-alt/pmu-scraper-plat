@@ -455,6 +455,7 @@ function afficherTest(res, K){
     + '<tr><td>1er de l\'appli en simple placé</td><td class="best">' + fmtRoi(roi(res,'appP')) + '</td></tr>'
     + '<tr><td>Favori PMU en simple gagnant</td><td>' + fmtRoi(roi(res,'favG')) + '</td></tr>'
     + '<tr><td>Favori PMU en simple placé</td><td>' + fmtRoi(roi(res,'favP')) + '</td></tr>'
+    + '<tr><td><b>1er appli si cote &lt; 15 (gagnant)</b></td><td class="best">' + fmtRoi(roi(res.filter(r => r.argent.coteApp && r.argent.coteApp < 15),'appG')) + '</td></tr>'
     + '<tr><td>1er appli, cote &lt; 5 (gagnant)</td><td>' + fmtRoi(roi(res.filter(r => r.argent.coteApp && r.argent.coteApp < 5),'appG')) + '</td></tr>'
     + '<tr><td>1er appli, cote 5 à 15 (gagnant)</td><td>' + fmtRoi(roi(res.filter(r => r.argent.coteApp >= 5 && r.argent.coteApp < 15),'appG')) + '</td></tr>'
     + '<tr><td>1er appli, cote ≥ 15 (gagnant)</td><td>' + fmtRoi(roi(res.filter(r => r.argent.coteApp >= 15),'appG')) + '</td></tr>'
@@ -471,7 +472,7 @@ function afficherTest(res, K){
   BILAN = 'BILAN TEST · ' + n + ' courses\nCOEFS : court ' + K.kCourt + ' · long ' + K.kLong + ' · bon ' + K.surf.BON + ' · souple ' + K.surf.SOUPLE + ' · lourd ' + K.surf.LOURD + ' · poids ' + (K.poids ? 'oui' : 'non') + ' · écart max ' + (K.ecartMax || 'aucun') + ' · classement ' + K.mode + ' · priorité surface ' + (K.memeSurf ? 'oui' : 'non')
     + '\nPartants moyens : ' + partMoy + '\nGagnant 1er appli : ' + g1 + ' (' + pct(g1) + ', hasard ' + hasard(1) + ')\nGagnant top 3 : ' + g3 + ' (' + pct(g3) + ', hasard ' + hasard(3) + ')\nGagnant top 5 : ' + g5 + ' (' + pct(g5) + ', hasard ' + hasard(5) + ')\n1er appli dans les 3 : ' + p1 + ' (' + pct(p1) + ')\nRang moyen gagnant : ' + rangMoy
     + '\n\nRENTABILITE (1€/course)\n1er appli gagnant : ' + fmtRoi(roi(res,'appG')) + '\n1er appli placé : ' + fmtRoi(roi(res,'appP')) + '\nFavori gagnant : ' + fmtRoi(roi(res,'favG')) + '\nFavori placé : ' + fmtRoi(roi(res,'favP'))
-    + '\nCote <5 : ' + fmtRoi(roi(res.filter(r => r.argent.coteApp && r.argent.coteApp < 5),'appG')) + '\nCote 5-15 : ' + fmtRoi(roi(res.filter(r => r.argent.coteApp >= 5 && r.argent.coteApp < 15),'appG')) + '\nCote >=15 : ' + fmtRoi(roi(res.filter(r => r.argent.coteApp >= 15),'appG'))
+    + '\nCote <15 (règle) : ' + fmtRoi(roi(res.filter(r => r.argent.coteApp && r.argent.coteApp < 15),'appG')) + '\nCote <5 : ' + fmtRoi(roi(res.filter(r => r.argent.coteApp && r.argent.coteApp < 5),'appG')) + '\nCote 5-15 : ' + fmtRoi(roi(res.filter(r => r.argent.coteApp >= 5 && r.argent.coteApp < 15),'appG')) + '\nCote >=15 : ' + fmtRoi(roi(res.filter(r => r.argent.coteApp >= 15),'appG'))
     + ['FORTE','MOYENNE','FAIBLE'].map(nv => '\nConf ' + nv + ' : G ' + fmtRoi(roi(res.filter(r => r.conf === nv),'appG')) + ' · P ' + fmtRoi(roi(res.filter(r => r.conf === nv),'appP'))).join('')
     + '\nRapports définitifs : ' + res.filter(r => r.argent.sourceDef).length + '/' + n + '\nEx. rapport : ' + DIAG_RAP
     + '\n\nPAR CONFIANCE' + ['FORTE','MOYENNE','FAIBLE'].map(nv => { const sub = res.filter(r => r.conf === nv); const m = sub.length; const pc = x => m ? Math.round(100*x/m) + '%' : '-';
