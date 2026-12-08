@@ -41,6 +41,22 @@ td{padding:0.4rem 0.3rem;border-bottom:1px solid var(--bor);vertical-align:top;}
   <div class="info" style="color:var(--mut)">Pour chaque jour, l'appli trouve la course du Quinté+, repère les 3 favoris (cote finale PMU) et regarde leur place à l'arrivée officielle. Gains calculés avec les rapports définitifs, 1 € par pari. Compte environ 10 à 15 minutes pour un an, téléphone branché.</div>
   <div id="prog"></div>
 </div>
+<div class="section" id="martSec" style="display:none">
+  <h2 style="margin-top:0">SIMULATION DE MARTINGALE (simple gagnant)</h2>
+  <div class="row">
+    <div><label>Discipline</label><select id="mDisc" style="background:var(--bg);border:1px solid var(--bor);border-radius:4px;color:var(--txt);padding:0.5rem;width:100%"><option value="">Toutes</option><option>Trot attelé</option><option>Plat</option><option>Obstacle</option><option>Trot monté</option></select></div>
+    <div><label>Cheval joué</label><select id="mFav" style="background:var(--bg);border:1px solid var(--bor);border-radius:4px;color:var(--txt);padding:0.5rem;width:100%"><option value="0">Favori</option><option value="1">2e favori</option><option value="2">3e favori</option></select></div>
+  </div>
+  <div class="row" style="margin-top:0.6rem">
+    <div><label>Gain visé par cycle (€)</label><input type="number" id="mObj" value="1" min="0.5" step="0.5"></div>
+    <div><label>Mise minimum PMU (€)</label><input type="number" id="mMin" value="1" min="0.5" step="0.5"></div>
+    <div><label>Plafond de mise (€, 0 = aucun)</label><input type="number" id="mMax" value="0" min="0" step="10"></div>
+  </div>
+  <button class="btn" style="margin-top:0.7rem" onclick="simuler()">▶ SIMULER</button>
+  <div class="info" style="color:var(--mut)">Après chaque défaite, la mise est calculée pour que la victoire suivante rembourse toutes les pertes du cycle + le gain visé : mise = (pertes + gain visé) ÷ (cote − 1). Le calcul utilise la cote finale du cheval : en vrai, tu ne connais que la cote au moment de jouer. Si la mise dépasse le plafond, le cycle est abandonné et les pertes sont encaissées.</div>
+  <div id="martRes"></div>
+</div>
+
 <div class="section" id="resSec" style="display:none">
   <div id="res"></div>
   <button class="btn sec" style="margin-top:0.8rem" onclick="copier()">📋 Copier le bilan</button>
@@ -138,6 +154,7 @@ function tableFav(sub){
 }
 function afficher(){
   document.getElementById('resSec').style.display = 'block';
+  document.getElementById('martSec').style.display = 'block';
   if(!RES.length){ document.getElementById('res').innerHTML = '<div class="info">Aucun quinté trouvé sur la période.</div>'; return; }
   const n = RES.length, part = (RES.reduce((s,r)=>s+r.partants,0) / n).toFixed(1);
   let h = '<h2>BILAN GLOBAL · ' + n + ' QUINTÉS</h2><div class="info">' + part + ' partants en moyenne · au hasard, un cheval finit dans les 3 environ ' + Math.round(300 / part) + ' % du temps</div>' + tableFav(RES);
@@ -153,6 +170,49 @@ function afficher(){
   BILAN = 'BILAN FAVORIS QUINTE · ' + n + ' quintés (' + RES[0].date + ' au ' + RES[n-1].date + ') · ' + part + ' partants en moyenne\n' + ligne('TOUS', RES)
     + '\n\n' + discs.map(d => { const sub = RES.filter(r => r.disc === d); return d.toUpperCase() + ' (' + sub.length + ')\n' + ligne(d, sub); }).join('\n\n')
     + '\n\nPAR MOIS (favori)\n' + [...new Set(RES.map(r => r.mois))].sort().map(mo => { const s = stats(RES.filter(r => r.mois === mo), 0); return mo + ' : ' + s.n + ' quintés · dans les 3 ' + s.t3 + '% · SP ' + frt(s.rp); }).join('\n');
+}
+function simuler(){
+  const disc = document.getElementById('mDisc').value, k = +document.getElementById('mFav').value;
+  const obj = parseFloat(document.getElementById('mObj').value) || 1, mini = parseFloat(document.getElementById('mMin').value) || 1, plafond = parseFloat(document.getElementById('mMax').value) || 0;
+  const liste = RES.filter(r => (!disc || r.disc === disc) && r.favs[k]);
+  if(!liste.length){ document.getElementById('martRes').innerHTML = '<div class="info">Aucune course pour ce choix.</div>'; return; }
+  let solde = 0, plusBas = 0, pertesCycle = 0, serie = 0, serieMax = 0, miseMax = 0, cycles = 0, abandons = 0, totalMise = 0, fixe = 0;
+  const pires = [];
+  let debutSerie = null;
+  for(const r of liste){
+    const f = r.favs[k];
+    let mise = Math.max(mini, (pertesCycle + obj) / Math.max(0.1, f.cote - 1));
+    mise = Math.ceil(mise * 2) / 2; // arrondi au 0,50 € supérieur
+    if(plafond && mise > plafond){ abandons++; pires.push({ fin: r.date, debut: debutSerie, serie, perte: pertesCycle, abandon: true }); pertesCycle = 0; serie = 0; debutSerie = null; mise = Math.max(mini, Math.ceil(obj / Math.max(0.1, f.cote - 1) * 2) / 2); }
+    totalMise += mise; miseMax = Math.max(miseMax, mise);
+    fixe += (f.G || 0) - 1;
+    if(f.arr === 1){
+      solde += mise * (f.G || f.cote) - mise; cycles++;
+      if(serie > 0) pires.push({ fin: r.date, debut: debutSerie, serie, perte: pertesCycle });
+      pertesCycle = 0; serie = 0; debutSerie = null;
+    } else {
+      solde -= mise; pertesCycle += mise; serie++; if(!debutSerie) debutSerie = r.date;
+      serieMax = Math.max(serieMax, serie);
+    }
+    plusBas = Math.min(plusBas, solde);
+  }
+  pires.sort((a,b) => b.perte - a.perte);
+  const c = x => '<span class="' + (x >= 0 ? 'g' : 'r') + '">' + (x >= 0 ? '+' : '') + x.toFixed(2) + ' €</span>';
+  document.getElementById('martRes').innerHTML = '<table>'
+    + '<tr><td>Courses jouées</td><td>' + liste.length + '</td></tr>'
+    + '<tr><td>Cycles gagnés</td><td>' + cycles + (pertesCycle > 0 ? ' (un cycle en cours : ' + serie + ' défaites, ' + pertesCycle.toFixed(2) + ' € à rattraper)' : '') + '</td></tr>'
+    + (plafond ? '<tr><td>Cycles abandonnés (plafond atteint)</td><td class="r">' + abandons + '</td></tr>' : '')
+    + '<tr><td><b>Bénéfice final (martingale)</b></td><td>' + c(solde) + '</td></tr>'
+    + '<tr><td>Bénéfice en mise fixe de 1 € (comparaison)</td><td>' + c(fixe) + '</td></tr>'
+    + '<tr><td>Total misé</td><td>' + totalMise.toFixed(2) + ' €</td></tr>'
+    + '<tr><td>Plus longue série de défaites</td><td class="r">' + serieMax + '</td></tr>'
+    + '<tr><td>Plus grosse mise</td><td class="r">' + miseMax.toFixed(2) + ' €</td></tr>'
+    + '<tr><td><b>Capital nécessaire</b> (pire moment du solde)</td><td class="r">' + (-plusBas).toFixed(2) + ' €</td></tr>'
+    + '</table><h2>PIRES SÉRIES</h2><table><tr><th>Période</th><th>Défaites</th><th>Perdu pendant la série</th></tr>'
+    + pires.slice(0, 5).map(p => '<tr><td>' + (p.debut || '?') + ' → ' + p.fin + (p.abandon ? ' (abandon)' : '') + '</td><td>' + p.serie + '</td><td class="r">' + p.perte.toFixed(2) + ' €</td></tr>').join('') + '</table>';
+  BILAN += '\n\nMARTINGALE · ' + (disc || 'toutes disciplines') + ' · ' + ['favori','2e favori','3e favori'][k] + ' · gain visé ' + obj + ' € · plafond ' + (plafond || 'aucun')
+    + '\nCourses ' + liste.length + ' · cycles gagnés ' + cycles + (plafond ? ' · abandons ' + abandons : '') + ' · bénéfice ' + solde.toFixed(2) + ' € (mise fixe : ' + fixe.toFixed(2) + ' €) · total misé ' + totalMise.toFixed(2)
+    + ' € · plus longue série ' + serieMax + ' · plus grosse mise ' + miseMax.toFixed(2) + ' € · capital nécessaire ' + (-plusBas).toFixed(2) + ' €';
 }
 function copier(){
   if(!BILAN){ alert('Lance d\'abord un test.'); return; }
