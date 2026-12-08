@@ -48,7 +48,11 @@ td{padding:0.4rem 0.3rem;border-bottom:1px solid var(--bor);vertical-align:top;}
     <div><label>Cheval joué</label><select id="mFav" style="background:var(--bg);border:1px solid var(--bor);border-radius:4px;color:var(--txt);padding:0.5rem;width:100%"><option value="0">Favori</option><option value="1">2e favori</option><option value="2">3e favori</option></select></div>
   </div>
   <div class="row" style="margin-top:0.6rem">
-    <div><label>Gain visé par cycle (€)</label><input type="number" id="mObj" value="1" min="0.5" step="0.5"></div>
+    <div><label>Mode</label><select id="mMode" style="background:var(--bg);border:1px solid var(--bor);border-radius:4px;color:var(--txt);padding:0.5rem;width:100%"><option value="depart">Mise de départ fixe</option><option value="gain">Gain visé par cycle</option></select></div>
+    <div><label>Montant (€) : mise de départ ou gain visé</label><input type="number" id="mObj" value="1" min="0.5" step="0.5"></div>
+  </div>
+  <div class="row" style="margin-top:0.6rem">
+    <div><label><b>Capital total à ne pas dépasser (€, 0 = illimité)</b></label><input type="number" id="mCap" value="0" min="0" step="100"></div>
     <div><label>Mise minimum PMU (€)</label><input type="number" id="mMin" value="1" min="0.5" step="0.5"></div>
     <div><label>Plafond de mise (€, 0 = aucun)</label><input type="number" id="mMax" value="0" min="0" step="10"></div>
   </div>
@@ -173,17 +177,22 @@ function afficher(){
 }
 function simuler(){
   const disc = document.getElementById('mDisc').value, k = +document.getElementById('mFav').value;
-  const obj = parseFloat(document.getElementById('mObj').value) || 1, mini = parseFloat(document.getElementById('mMin').value) || 1, plafond = parseFloat(document.getElementById('mMax').value) || 0;
+  const montant = parseFloat(document.getElementById('mObj').value) || 1, modeDepart = document.getElementById('mMode').value === 'depart', capital = parseFloat(document.getElementById('mCap').value) || 0, mini = parseFloat(document.getElementById('mMin').value) || 1, plafond = parseFloat(document.getElementById('mMax').value) || 0;
   const liste = RES.filter(r => (!disc || r.disc === disc) && r.favs[k]);
   if(!liste.length){ document.getElementById('martRes').innerHTML = '<div class="info">Aucune course pour ce choix.</div>'; return; }
-  let besoin = 0, solde = 0, plusBas = 0, pertesCycle = 0, serie = 0, serieMax = 0, miseMax = 0, cycles = 0, abandons = 0, totalMise = 0, fixe = 0;
+  let obj = 0, ruine = null, nbJouees = 0, besoin = 0, solde = 0, plusBas = 0, pertesCycle = 0, serie = 0, serieMax = 0, miseMax = 0, cycles = 0, abandons = 0, totalMise = 0, fixe = 0;
   const pires = [];
   let debutSerie = null;
   for(const r of liste){
     const f = r.favs[k];
-    let mise = Math.max(mini, (pertesCycle + obj) / Math.max(0.1, f.cote - 1));
-    mise = Math.ceil(mise * 2) / 2; // arrondi au 0,50 € supérieur
-    if(plafond && mise > plafond){ abandons++; pires.push({ fin: r.date, debut: debutSerie, serie, perte: pertesCycle, abandon: true }); pertesCycle = 0; serie = 0; debutSerie = null; mise = Math.max(mini, Math.ceil(obj / Math.max(0.1, f.cote - 1) * 2) / 2); }
+    const c1 = Math.max(0.1, f.cote - 1);
+    // Début de cycle : mise de départ fixe (le gain visé devient mise × (cote − 1)) ou gain visé fixe
+    const nouvelleMise = () => { obj = modeDepart ? montant * c1 : montant; return Math.max(mini, Math.ceil((modeDepart ? montant : obj / c1) * 2) / 2); };
+    let mise = pertesCycle === 0 ? nouvelleMise() : Math.max(mini, Math.ceil((pertesCycle + obj) / c1 * 2) / 2);
+    if(plafond && mise > plafond){ abandons++; pires.push({ fin: r.date, debut: debutSerie, serie, perte: pertesCycle, abandon: true }); pertesCycle = 0; serie = 0; debutSerie = null; mise = nouvelleMise(); }
+    // Capital total : si la mise dépasse l'argent qui reste, c'est la ruine
+    if(capital && mise > capital + solde){ ruine = { date: r.date, serie, perte: pertesCycle, reste: capital + solde, mise }; if(serie > 0) pires.push({ fin: r.date, debut: debutSerie, serie, perte: pertesCycle, ruine: true }); break; }
+    nbJouees++;
     totalMise += mise; miseMax = Math.max(miseMax, mise);
     besoin = Math.max(besoin, mise - solde); // argent à avoir en poche au moment de miser
     fixe += (f.G || 0) - 1;
@@ -200,7 +209,9 @@ function simuler(){
   pires.sort((a,b) => b.perte - a.perte);
   const c = x => '<span class="' + (x >= 0 ? 'g' : 'r') + '">' + (x >= 0 ? '+' : '') + x.toFixed(2) + ' €</span>';
   document.getElementById('martRes').innerHTML = '<table>'
-    + '<tr><td>Courses jouées</td><td>' + liste.length + '</td></tr>'
+    + (ruine ? '<tr><td colspan="2" class="r">💥 RUINÉ le ' + ruine.date + ' après ' + ruine.serie + ' défaites d\'affilée : il restait ' + ruine.reste.toFixed(2) + ' € alors que la mise suivante était de ' + ruine.mise.toFixed(2) + ' €. Simulation arrêtée.</td></tr>' : (capital ? '<tr><td colspan="2" class="g">Capital jamais dépassé sur la période.</td></tr>' : ''))
+    + (capital ? '<tr><td><b>Capital restant à la fin</b></td><td>' + (capital + solde).toFixed(2) + ' € (départ ' + capital.toFixed(0) + ' €)</td></tr>' : '')
+    + '<tr><td>Courses jouées</td><td>' + nbJouees + ' sur ' + liste.length + '</td></tr>'
     + '<tr><td>Cycles gagnés</td><td>' + cycles + (pertesCycle > 0 ? ' (un cycle en cours : ' + serie + ' défaites, ' + pertesCycle.toFixed(2) + ' € à rattraper)' : '') + '</td></tr>'
     + (plafond ? '<tr><td>Cycles abandonnés (plafond atteint)</td><td class="r">' + abandons + '</td></tr>' : '')
     + '<tr><td><b>Bénéfice final (martingale)</b></td><td>' + c(solde) + '</td></tr>'
@@ -210,10 +221,10 @@ function simuler(){
     + '<tr><td>Plus grosse mise</td><td class="r">' + miseMax.toFixed(2) + ' €</td></tr>'
     + '<tr><td><b>Capital nécessaire</b> (pertes en cours + mise à poser)</td><td class="r">' + besoin.toFixed(2) + ' €</td></tr>'
     + '</table><h2>PIRES SÉRIES</h2><table><tr><th>Période</th><th>Défaites</th><th>Perdu pendant la série</th></tr>'
-    + pires.slice(0, 5).map(p => '<tr><td>' + (p.debut || '?') + ' → ' + p.fin + (p.abandon ? ' (abandon)' : '') + '</td><td>' + p.serie + '</td><td class="r">' + p.perte.toFixed(2) + ' €</td></tr>').join('') + '</table>';
-  BILAN += '\n\nMARTINGALE · ' + (disc || 'toutes disciplines') + ' · ' + ['favori','2e favori','3e favori'][k] + ' · gain visé ' + obj + ' € · plafond ' + (plafond || 'aucun')
+    + pires.slice(0, 5).map(p => '<tr><td>' + (p.debut || '?') + ' → ' + p.fin + (p.abandon ? ' (abandon)' : '') + (p.ruine ? ' (RUINE)' : '') + '</td><td>' + p.serie + '</td><td class="r">' + p.perte.toFixed(2) + ' €</td></tr>').join('') + '</table>';
+  BILAN += '\n\nMARTINGALE · ' + (disc || 'toutes disciplines') + ' · ' + ['favori','2e favori','3e favori'][k] + ' · ' + (modeDepart ? 'mise de départ ' : 'gain visé ') + montant + ' € · plafond ' + (plafond || 'aucun') + ' · capital ' + (capital || 'illimité') + (ruine ? ' · RUINÉ le ' + ruine.date + ' après ' + ruine.serie + ' défaites' : '')
     + '\nCourses ' + liste.length + ' · cycles gagnés ' + cycles + (plafond ? ' · abandons ' + abandons : '') + ' · bénéfice ' + solde.toFixed(2) + ' € (mise fixe : ' + fixe.toFixed(2) + ' €) · total misé ' + totalMise.toFixed(2)
-    + ' € · plus longue série ' + serieMax + ' · plus grosse mise ' + miseMax.toFixed(2) + ' € · capital nécessaire ' + besoin.toFixed(2) + ' €';
+    + ' € · plus longue série ' + serieMax + ' · plus grosse mise ' + miseMax.toFixed(2) + ' € · capital nécessaire ' + besoin.toFixed(2) + ' €' + (capital ? ' · capital restant ' + (capital + solde).toFixed(2) + ' €' : '');
 }
 function copier(){
   if(!BILAN){ alert('Lance d\'abord un test.'); return; }
