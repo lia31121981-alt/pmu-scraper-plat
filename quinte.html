@@ -96,7 +96,7 @@ async function getRapports(pmu, r, c){
   return out;
 }
 
-let RES = [], BILAN = '';
+let RES = [], BILAN = '', BILAN_SIM = '';
 async function lancer(){
   const s = document.getElementById('du').value, e = document.getElementById('au').value;
   if(!s || !e || s > e){ alert('Vérifie les dates.'); return; }
@@ -175,7 +175,11 @@ function afficher(){
     + '\n\n' + discs.map(d => { const sub = RES.filter(r => r.disc === d); return d.toUpperCase() + ' (' + sub.length + ')\n' + ligne(d, sub); }).join('\n\n')
     + '\n\nPAR MOIS (favori)\n' + [...new Set(RES.map(r => r.mois))].sort().map(mo => { const s = stats(RES.filter(r => r.mois === mo), 0); return mo + ' : ' + s.n + ' quintés · dans les 3 ' + s.t3 + '% · SP ' + frt(s.rp); }).join('\n');
 }
+let NB_SIM = 0;
+// Relance automatique dès qu'un critère change
+['mDisc','mFav','mMode','mObj','mMin','mMax','mCap'].forEach(id => { const el = document.getElementById(id); ['change','input'].forEach(ev => el.addEventListener(ev, () => { if(RES.length) simuler(); })); });
 function simuler(){
+  NB_SIM++;
   const disc = document.getElementById('mDisc').value, k = +document.getElementById('mFav').value;
   const montant = parseFloat(document.getElementById('mObj').value) || 1, modeDepart = document.getElementById('mMode').value === 'depart', capital = parseFloat(document.getElementById('mCap').value) || 0, mini = parseFloat(document.getElementById('mMin').value) || 1, plafond = parseFloat(document.getElementById('mMax').value) || 0;
   const liste = RES.filter(r => (!disc || r.disc === disc) && r.favs[k]);
@@ -208,7 +212,8 @@ function simuler(){
   }
   pires.sort((a,b) => b.perte - a.perte);
   const c = x => '<span class="' + (x >= 0 ? 'g' : 'r') + '">' + (x >= 0 ? '+' : '') + x.toFixed(2) + ' €</span>';
-  document.getElementById('martRes').innerHTML = '<table>'
+  const titre = '<div class="info" style="border-top:1px solid var(--bor);padding-top:0.6rem"><strong>Simulation n°' + NB_SIM + '</strong> · ' + (disc || 'toutes disciplines') + ' · ' + ['favori','2e favori','3e favori'][k] + ' · ' + (modeDepart ? 'mise de départ ' : 'gain visé ') + montant + ' € · capital ' + (capital ? capital + ' €' : 'illimité') + (plafond ? ' · plafond ' + plafond + ' €' : '') + '</div>';
+  document.getElementById('martRes').innerHTML = titre + '<table>'
     + (ruine ? '<tr><td colspan="2" class="r">💥 RUINÉ le ' + ruine.date + ' après ' + ruine.serie + ' défaites d\'affilée : il restait ' + ruine.reste.toFixed(2) + ' € alors que la mise suivante était de ' + ruine.mise.toFixed(2) + ' €. Simulation arrêtée.</td></tr>' : (capital ? '<tr><td colspan="2" class="g">Capital jamais dépassé sur la période.</td></tr>' : ''))
     + (capital ? '<tr><td><b>Capital restant à la fin</b></td><td>' + (capital + solde).toFixed(2) + ' € (départ ' + capital.toFixed(0) + ' €)</td></tr>' : '')
     + '<tr><td>Courses jouées</td><td>' + nbJouees + ' sur ' + liste.length + '</td></tr>'
@@ -222,15 +227,16 @@ function simuler(){
     + '<tr><td><b>Capital nécessaire</b> (pertes en cours + mise à poser)</td><td class="r">' + besoin.toFixed(2) + ' €</td></tr>'
     + '</table><h2>PIRES SÉRIES</h2><table><tr><th>Période</th><th>Défaites</th><th>Perdu pendant la série</th></tr>'
     + pires.slice(0, 5).map(p => '<tr><td>' + (p.debut || '?') + ' → ' + p.fin + (p.abandon ? ' (abandon)' : '') + (p.ruine ? ' (RUINE)' : '') + '</td><td>' + p.serie + '</td><td class="r">' + p.perte.toFixed(2) + ' €</td></tr>').join('') + '</table>';
-  BILAN += '\n\nMARTINGALE · ' + (disc || 'toutes disciplines') + ' · ' + ['favori','2e favori','3e favori'][k] + ' · ' + (modeDepart ? 'mise de départ ' : 'gain visé ') + montant + ' € · plafond ' + (plafond || 'aucun') + ' · capital ' + (capital || 'illimité') + (ruine ? ' · RUINÉ le ' + ruine.date + ' après ' + ruine.serie + ' défaites' : '')
+  BILAN_SIM = '\n\nMARTINGALE · ' + (disc || 'toutes disciplines') + ' · ' + ['favori','2e favori','3e favori'][k] + ' · ' + (modeDepart ? 'mise de départ ' : 'gain visé ') + montant + ' € · plafond ' + (plafond || 'aucun') + ' · capital ' + (capital || 'illimité') + (ruine ? ' · RUINÉ le ' + ruine.date + ' après ' + ruine.serie + ' défaites' : '')
     + '\nCourses ' + liste.length + ' · cycles gagnés ' + cycles + (plafond ? ' · abandons ' + abandons : '') + ' · bénéfice ' + solde.toFixed(2) + ' € (mise fixe : ' + fixe.toFixed(2) + ' €) · total misé ' + totalMise.toFixed(2)
     + ' € · plus longue série ' + serieMax + ' · plus grosse mise ' + miseMax.toFixed(2) + ' € · capital nécessaire ' + besoin.toFixed(2) + ' €' + (capital ? ' · capital restant ' + (capital + solde).toFixed(2) + ' €' : '');
 }
 function copier(){
   if(!BILAN){ alert('Lance d\'abord un test.'); return; }
   const fin = () => alert('Bilan copié, colle-le dans le chat.');
-  if(navigator.clipboard) navigator.clipboard.writeText(BILAN).then(fin, () => prompt('Copie ce texte :', BILAN));
-  else prompt('Copie ce texte :', BILAN);
+  const t = BILAN + BILAN_SIM;
+  if(navigator.clipboard) navigator.clipboard.writeText(t).then(fin, () => prompt('Copie ce texte :', t));
+  else prompt('Copie ce texte :', t);
 }
 </script>
 </body>
