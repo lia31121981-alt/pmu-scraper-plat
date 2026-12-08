@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TEST FAVORIS QUINTÉ</title>
+<style>
+:root{--bg:#080c10;--sur:#0e1419;--bor:#1e2d3d;--acc:#ffb300;--grn:#00e87a;--red:#ff4455;--txt:#c8d8e8;--mut:#607080;}
+*{box-sizing:border-box;margin:0;padding:0;}
+body{background:var(--bg);color:var(--txt);font-family:sans-serif;font-size:15px;}
+.wrap{max-width:760px;margin:0 auto;padding:1rem;}
+h1{text-align:center;letter-spacing:3px;color:#fff;margin:0.5rem 0 1rem;}
+h1 span{color:var(--acc);}
+h2{font-size:0.8rem;letter-spacing:2px;color:var(--acc);margin:0.9rem 0 0.5rem;}
+.section{background:var(--sur);border:1px solid var(--bor);border-radius:6px;padding:1rem;margin-bottom:1rem;}
+label{font-size:0.7rem;color:var(--mut);display:block;margin-bottom:0.3rem;}
+input{background:var(--bg);border:1px solid var(--bor);border-radius:4px;color:var(--txt);padding:0.5rem;width:100%;font-size:0.9rem;}
+.row{display:flex;gap:0.6rem;align-items:flex-end;flex-wrap:wrap;}
+.row>div{flex:1;min-width:120px;}
+.btn{background:var(--acc);color:#1a1000;border:none;border-radius:4px;font-weight:700;padding:0.65rem 1rem;cursor:pointer;}
+.btn.sec{background:transparent;color:var(--mut);border:1px solid var(--bor);}
+.btn:disabled{opacity:0.4;}
+.info{font-size:0.8rem;margin-top:0.6rem;}
+.info strong{color:var(--grn);}
+table{width:100%;border-collapse:collapse;font-size:0.8rem;margin-top:0.4rem;}
+th{color:var(--mut);font-weight:400;text-align:left;padding:0.3rem;border-bottom:1px solid var(--bor);font-size:0.7rem;}
+td{padding:0.4rem 0.3rem;border-bottom:1px solid var(--bor);vertical-align:top;}
+.g{color:var(--grn);font-weight:700;} .r{color:var(--red);font-weight:700;}
+#prog{font-family:monospace;font-size:0.7rem;color:var(--mut);margin-top:0.6rem;}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>TEST FAVORIS <span>QUINTÉ</span></h1>
+<div class="section">
+  <div class="row">
+    <div><label>Du</label><input type="date" id="du"></div>
+    <div><label>Au</label><input type="date" id="au"></div>
+    <button class="btn" id="btn" onclick="lancer()">▶ TESTER</button>
+  </div>
+  <div class="info" style="color:var(--mut)">Pour chaque jour, l'appli trouve la course du Quinté+, repère les 3 favoris (cote finale PMU) et regarde leur place à l'arrivée officielle. Gains calculés avec les rapports définitifs, 1 € par pari. Compte environ 10 à 15 minutes pour un an, téléphone branché.</div>
+  <div id="prog"></div>
+</div>
+<div class="section" id="resSec" style="display:none">
+  <div id="res"></div>
+  <button class="btn sec" style="margin-top:0.8rem" onclick="copier()">📋 Copier le bilan</button>
+</div>
+</div>
+<script>
+{ const a = new Date(Date.now() - 86400000); const d = new Date(a); d.setFullYear(d.getFullYear() - 1); d.setDate(d.getDate() + 1);
+  document.getElementById('au').valueAsDate = a; document.getElementById('du').valueAsDate = d; }
+
+async function fetchJson(path){
+  const res = await fetch('/api/pmu-proxy?path=' + encodeURIComponent(path));
+  if(!res.ok) throw new Error('HTTP ' + res.status);
+  return await res.json();
+}
+function sleep(ms){ return new Promise(r => setTimeout(r, ms)); }
+function titleCase(s){ return String(s || '?').toLowerCase().replace(/(^|[\s\-'])(\S)/g,(m,a,c)=>a+c.toUpperCase()); }
+function nomDisc(d){ d = String(d || '').toUpperCase(); if(/ATTELE/.test(d)) return 'Trot attelé'; if(/MONTE/.test(d)) return 'Trot monté'; if(/PLAT/.test(d)) return 'Plat'; if(/HAIE|STEEPLE|CROSS|OBSTACLE/.test(d)) return 'Obstacle'; return d || '?'; }
+
+async function getRapports(pmu, r, c){
+  const out = { G: {}, P: {} };
+  try {
+    const j = await fetchJson('/rest/client/1/programme/' + pmu + '/R' + r + '/C' + c + '/rapports-definitifs');
+    const liste = Array.isArray(j) ? j : (j.rapportsDefinitifs || j.rapports || []);
+    for(const t of liste){
+      const cle = /^E?_?SIMPLE_GAGNANT/.test(t.typePari) ? 'G' : (/^E?_?SIMPLE_PLACE/.test(t.typePari) ? 'P' : null);
+      if(!cle) continue;
+      for(const rp of (t.rapports || [])){
+        const v = rp.dividendePourUnEuro != null ? rp.dividendePourUnEuro / 100 : null;
+        String(rp.combinaison || '').split(/\D+/).filter(Boolean).forEach(n => { if(v && !out[cle][+n]) out[cle][+n] = v; });
+      }
+    }
+  } catch(e){}
+  return out;
+}
+
+let RES = [], BILAN = '';
+async function lancer(){
+  const s = document.getElementById('du').value, e = document.getElementById('au').value;
+  if(!s || !e || s > e){ alert('Vérifie les dates.'); return; }
+  const jours = [];
+  for(let d = new Date(s + 'T12:00:00Z'); d <= new Date(e + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + 1)) jours.push(d.toISOString().slice(0,10));
+  if(jours.length > 400){ alert('400 jours maximum.'); return; }
+  const btn = document.getElementById('btn'), prog = document.getElementById('prog');
+  btn.disabled = true; RES = [];
+  let wake = null; try { if('wakeLock' in navigator) wake = await navigator.wakeLock.request('screen'); } catch(x){}
+  for(let i = 0; i < jours.length; i++){
+    const [y,m,d] = jours[i].split('-'); const pmu = d+m+y;
+    prog.textContent = 'Jour ' + (i+1) + '/' + jours.length + ' · ' + d + '/' + m + '/' + y + ' · ' + RES.length + ' quintés trouvés';
+    try {
+      const p = await fetchJson('/rest/client/7/programme/' + pmu);
+      const reunions = (p.programme && p.programme.reunions) || [];
+      for(const reu of reunions){
+        for(const c of (reu.courses || [])){
+          // Course support du Quinté+ : un des paris proposés contient « QUINTE »
+          const paris = JSON.stringify(c).toUpperCase();
+          if(!/QUINTE/.test(paris)) continue;
+          const parts = ((await fetchJson('/rest/client/7/programme/' + pmu + '/R' + reu.numOfficiel + '/C' + c.numOrdre + '/participants')).participants || [])
+            .filter(x => !/NON_PARTANT/i.test(x.statut || ''));
+          if(!parts.some(x => x.ordreArrivee === 1)) continue; // pas encore courue / annulée
+          const cotes = parts.map(x => ({ num: x.numPmu, nom: titleCase(x.nom), arr: x.ordreArrivee || null, cote: ((x.dernierRapportDirect || x.dernierRapportReference || {}).rapport) || null }))
+            .filter(x => x.cote).sort((a,b) => a.cote - b.cote);
+          if(cotes.length < 3) continue;
+          const rap = await getRapports(pmu, reu.numOfficiel, c.numOrdre);
+          const favs = cotes.slice(0, 3).map(f => ({ ...f,
+            G: f.arr === 1 ? (rap.G[f.num] || f.cote) : 0,
+            P: (f.arr >= 1 && f.arr <= 3) ? (rap.P[f.num] != null ? rap.P[f.num] : null) : 0 }));
+          RES.push({ date: d+'/'+m+'/'+y, mois: y+'-'+m, hippo: titleCase(reu.hippodrome && reu.hippodrome.libelleCourt), disc: nomDisc(c.discipline), partants: parts.length, favs });
+        }
+      }
+    } catch(x){}
+    await sleep(80);
+  }
+  if(wake){ try { await wake.release(); } catch(x){} }
+  btn.disabled = false;
+  prog.textContent = 'Terminé · ' + RES.length + ' quintés analysés sur ' + jours.length + ' jours';
+  afficher();
+}
+
+function stats(sub, k){
+  const f = sub.map(r => r.favs[k]).filter(Boolean);
+  const n = f.length; if(!n) return null;
+  const pc = x => Math.round(1000 * x / n) / 10;
+  const vg = f.map(x => x.G).filter(x => x != null), vp = f.map(x => x.P).filter(x => x != null);
+  const roi = v => v.length ? { benef: v.reduce((a,b)=>a+b,0) - v.length, n: v.length, pct: Math.round(100 * (v.reduce((a,b)=>a+b,0) - v.length) / v.length) } : null;
+  return { n, g: pc(f.filter(x => x.arr === 1).length), t3: pc(f.filter(x => x.arr >= 1 && x.arr <= 3).length), t5: pc(f.filter(x => x.arr >= 1 && x.arr <= 5).length),
+    coteMoy: (f.reduce((s,x)=>s+x.cote,0) / n).toFixed(1), rg: roi(vg), rp: roi(vp) };
+}
+const fr = x => x ? '<span class="' + (x.benef >= 0 ? 'g' : 'r') + '">' + (x.benef >= 0 ? '+' : '') + x.benef.toFixed(2) + ' € (' + (x.pct >= 0 ? '+' : '') + x.pct + ' %)</span>' : '-';
+const frt = x => x ? (x.benef >= 0 ? '+' : '') + x.benef.toFixed(2) + ' € (' + (x.pct >= 0 ? '+' : '') + x.pct + ' %) sur ' + x.n + ' €' : '-';
+
+function tableFav(sub){
+  let h = '<table><tr><th></th><th>Gagne</th><th>Dans les 3</th><th>Dans les 5</th><th>Cote moy.</th><th>Simple gagnant</th><th>Simple placé</th></tr>';
+  ['Favori','2e favori','3e favori'].forEach((t,k) => { const s = stats(sub, k); if(s) h += '<tr><td>' + t + '</td><td>' + s.g + ' %</td><td class="g">' + s.t3 + ' %</td><td>' + s.t5 + ' %</td><td>' + s.coteMoy + '</td><td>' + fr(s.rg) + '</td><td>' + fr(s.rp) + '</td></tr>'; });
+  return h + '</table>';
+}
+function afficher(){
+  document.getElementById('resSec').style.display = 'block';
+  if(!RES.length){ document.getElementById('res').innerHTML = '<div class="info">Aucun quinté trouvé sur la période.</div>'; return; }
+  const n = RES.length, part = (RES.reduce((s,r)=>s+r.partants,0) / n).toFixed(1);
+  let h = '<h2>BILAN GLOBAL · ' + n + ' QUINTÉS</h2><div class="info">' + part + ' partants en moyenne · au hasard, un cheval finit dans les 3 environ ' + Math.round(300 / part) + ' % du temps</div>' + tableFav(RES);
+  const discs = [...new Set(RES.map(r => r.disc))];
+  h += '<h2>PAR DISCIPLINE</h2>';
+  for(const d of discs){ const sub = RES.filter(r => r.disc === d); h += '<div class="info"><strong>' + d + '</strong> · ' + sub.length + ' quintés</div>' + tableFav(sub); }
+  h += '<h2>FAVORI PAR MOIS</h2><table><tr><th>Mois</th><th>Quintés</th><th>Dans les 3</th><th>Simple placé</th></tr>';
+  for(const mo of [...new Set(RES.map(r => r.mois))].sort()){ const sub = RES.filter(r => r.mois === mo), s = stats(sub, 0); h += '<tr><td>' + mo.slice(5) + '/' + mo.slice(0,4) + '</td><td>' + s.n + '</td><td>' + s.t3 + ' %</td><td>' + fr(s.rp) + '</td></tr>'; }
+  h += '</table><h2>DÉTAIL</h2><table><tr><th>Date</th><th>Course</th><th>Favori</th><th>Place</th></tr>'
+    + RES.map(r => '<tr><td>' + r.date + '</td><td>' + r.hippo + '<br><span style="color:var(--mut);font-size:0.7rem">' + r.disc + ' · ' + r.partants + ' part.</span></td><td>n°' + r.favs[0].num + ' ' + r.favs[0].nom + '<br><span style="color:var(--mut);font-size:0.7rem">cote ' + r.favs[0].cote + '</span></td><td class="' + (r.favs[0].arr >= 1 && r.favs[0].arr <= 3 ? 'g' : '') + '">' + (r.favs[0].arr || 'NP/DQ') + '</td></tr>').join('') + '</table>';
+  document.getElementById('res').innerHTML = h;
+  const ligne = (t, sub) => ['Favori','2e favori','3e favori'].map((x,k) => { const s = stats(sub, k); return s ? t + ' ' + x + ' : gagne ' + s.g + '% · dans les 3 ' + s.t3 + '% · dans les 5 ' + s.t5 + '% · cote moy ' + s.coteMoy + ' · SG ' + frt(s.rg) + ' · SP ' + frt(s.rp) : ''; }).join('\n');
+  BILAN = 'BILAN FAVORIS QUINTE · ' + n + ' quintés (' + RES[0].date + ' au ' + RES[n-1].date + ') · ' + part + ' partants en moyenne\n' + ligne('TOUS', RES)
+    + '\n\n' + discs.map(d => { const sub = RES.filter(r => r.disc === d); return d.toUpperCase() + ' (' + sub.length + ')\n' + ligne(d, sub); }).join('\n\n')
+    + '\n\nPAR MOIS (favori)\n' + [...new Set(RES.map(r => r.mois))].sort().map(mo => { const s = stats(RES.filter(r => r.mois === mo), 0); return mo + ' : ' + s.n + ' quintés · dans les 3 ' + s.t3 + '% · SP ' + frt(s.rp); }).join('\n');
+}
+function copier(){
+  if(!BILAN){ alert('Lance d\'abord un test.'); return; }
+  const fin = () => alert('Bilan copié, colle-le dans le chat.');
+  if(navigator.clipboard) navigator.clipboard.writeText(BILAN).then(fin, () => prompt('Copie ce texte :', BILAN));
+  else prompt('Copie ce texte :', BILAN);
+}
+</script>
+</body>
+</html>
